@@ -1,0 +1,31 @@
+# =====================================================
+# BaiReplay 回放配置
+# =====================================================
+
+# 跨服回放服名（BungeeCord 中的名字）
+server-name: "replay-1"
+
+# 默认播放速度
+default-speed: 1.0
+
+# 快进/快退间隔（秒），Hypixel 默认 10 秒
+fast-forward-interval: 10
+
+# 是否在回放中显示非玩家实体（怪物、弹射物、TNT）
+show-entities: true
+
+# 地图注册
+# 格式:
+#   <地图ID>:
+#     world: "世界文件夹名"
+#     version: 1
+#     display-name: "界面显示名"   # 可留空，留空时显示地图 ID
+maps:
+  dust2:
+    world: "world_dust2"
+    version: 1
+    display-name: "Dust II"
+  military:
+    world: "world_military"
+    version: 1
+    display-name: "Military Base"

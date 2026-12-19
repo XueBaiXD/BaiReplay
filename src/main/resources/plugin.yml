@@ -1,0 +1,37 @@
+name: BaiReplay
+version: ${project.version}
+main: com.xuebaixd.bairplay.BaiReplayPlugin
+api-version: '1.20'
+author: XueBaiXD
+description: 仿 Hypixel Replay 的回放系统
+website: https://github.com/XueBaiXD
+
+# 世界加载完成后再启用，避免回放世界/传送相关操作在启动期踩空
+load: POSTWORLD
+
+softdepend:
+  - PacketEvents
+  - PlaceholderAPI
+  - SkinsRestorer
+
+commands:
+  replay:
+    description: BaiReplay 统一命令
+    usage: /replay help
+    aliases:
+      - bair
+      - 回放
+
+permissions:
+  bairplay.use:
+    description: 允许使用 /replay 观看回放
+    default: true
+  bairplay.admin:
+    description: BaiReplay 管理员权限
+    default: op
+  bairplay.admin.delete:
+    description: 允许删除任意回放（/replay delete）
+    default: op
+  bairplay.highlight:
+    description: 允许提交回放高光
+    default: true

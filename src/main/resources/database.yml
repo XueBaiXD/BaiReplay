@@ -1,0 +1,30 @@
+# =====================================================
+# BaiReplay 数据库与存储配置
+# =====================================================
+
+database:
+  # JDBC 连接地址
+  jdbc-url: "jdbc:mysql://127.0.0.1:3306/bairplay?useSSL=false&characterEncoding=utf8&serverTimezone=Asia/Shanghai"
+  username: "root"
+  password: "your_password"
+  pool-size: 5
+  # 分块大小(KB)，建议 1024
+  chunk-size-kb: 1024
+
+# 回放保留时间（分钟）
+retention:
+  tiers:
+    - permission: "bairplay.retention.forever"
+      minutes: -1
+    - permission: "bairplay.retention.staff"
+      minutes: 10080
+    - permission: "bairplay.retention.vip"
+      minutes: 1440
+    - permission: "bairplay.retention.default"
+      minutes: 30
+  fallback-minutes: 30
+
+# 过期清理任务
+cleanup:
+  # 清理任务执行间隔（分钟）
+  interval-minutes: 5

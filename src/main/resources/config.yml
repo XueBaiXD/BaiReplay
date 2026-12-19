@@ -1,0 +1,22 @@
+# =====================================================
+# BaiReplay 核心配置文件
+# =====================================================
+
+server:
+  # 运行模式: RECORDER / LOBBY / REPLAY / BOTH
+  mode: REPLAY
+  # 本服实例 ID
+  id: "replay-1"
+
+gui:
+  # GUI 标题前缀
+  title-prefix: "§8BaiReplay §7» "
+  heads:
+    # 前进/后退按钮的头颅贴图（base64 的 textures 属性值）
+    # 留空则显示普通头颅；填上你自己的贴图值即可变成 Hypixel 风格图标
+    rewind: ""
+    forward: ""
+
+debug:
+  # 是否在启动时生成样例房间号
+  generate-room-id-on-start: false
