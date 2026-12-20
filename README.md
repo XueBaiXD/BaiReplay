@@ -1,8 +1,8 @@
 # BaiReplay
 
-BaiReplay 2.0.0 是开源的 Spigot / Paper 服务端回放插件。玩家可以凭房间号观看对局、切换视角和跳转到高光片段，无需安装客户端模组。
+BaiReplay 2.0.1 是开源的 Spigot / Paper 服务端回放插件。玩家可以凭房间号观看对局、切换视角和跳转到高光片段，无需安装客户端模组。
 
-- [下载 2.0.0](https://github.com/XueBaiXD/BaiReplay/releases/tag/v2.0.0) · [对应源码 ZIP](https://github.com/XueBaiXD/BaiReplay/archive/refs/tags/v2.0.0.zip)
+- [下载 2.0.1](https://github.com/XueBaiXD/BaiReplay/releases/tag/v2.0.1) · [对应源码 ZIP](https://github.com/XueBaiXD/BaiReplay/archive/refs/tags/v2.0.1.zip)
 - BaiReplay 自有源码按 [MIT 许可证](LICENSE) 发布，第三方依赖沿用各自的许可证。
 - 作者：XueBaiXD
 - 平台：Spigot / Paper，目标覆盖 Minecraft **1.8–26.x**。JAR 使用 Java 8 字节码，服务端所需 Java 版本见[兼容性](#兼容性)。
@@ -84,7 +84,7 @@ BaiReplay 2.0.0 是开源的 Spigot / Paper 服务端回放插件。玩家可以
 mvn -B -ntp verify
 ```
 
-发布文件为 `target/BaiReplay-2.0.0.jar`，保留原始类名和方法名。`original-` 开头的文件是构建中间产物。GitHub Actions 对推送和拉取请求执行相同的构建，在 Java 8、17、21、25 上运行测试，并核对插件版本、入口、API 类、许可证和全部 class 文件的字节码版本。
+发布文件为 `target/BaiReplay-2.0.1.jar`，保留原始类名和方法名。`original-` 开头的文件是构建中间产物。GitHub Actions 对推送和拉取请求执行相同的构建，在 Java 8、17、21、25 上运行测试，并核对插件版本、入口、API 类、许可证和全部 class 文件的字节码版本。
 
 主类为 `net.bai.baireplay.BaiReplay`，原 `com.xuebaixd.bairplay.BaiReplayPlugin` 类型及已有 API、权限节点、数据库表名和回放二进制格式均保留。
 
@@ -118,7 +118,7 @@ CREATE DATABASE bairplay CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 ### 4. 放插件
 
-将 `BaiReplay-2.0.0.jar` 放入 `plugins/`。升级时先备份配置与数据库，停服后移走旧版 JAR，保留 `plugins/BaiReplay/`。跨服部署请同时升级大厅和回放服。
+将 `BaiReplay-2.0.1.jar` 放入 `plugins/`。升级时先备份配置与数据库，停服后移走旧版 JAR，保留 `plugins/BaiReplay/`。跨服部署请同时升级大厅和回放服。
 
 ### 5. 回放服放地图
 
@@ -133,7 +133,7 @@ replay-server/
 ├── world_military/
 │   └── ...
 └── plugins/
-    └── BaiReplay-2.0.0.jar
+    └── BaiReplay-2.0.1.jar
 ```
 
 在 `replay.yml` 根节点登记地图。录制端和回放端的地图 ID、版本需要一致，世界目录应包含 `level.dat`。
@@ -356,7 +356,7 @@ BaiReplay 提供了公开 API，任何插件都可以调用。
 <dependency>
     <groupId>com.xuebaixd</groupId>
     <artifactId>BaiReplay</artifactId>
-    <version>2.0.0</version>
+    <version>2.0.1</version>
     <scope>provided</scope>
 </dependency>
 ```
@@ -602,7 +602,9 @@ A: 不会。进入回放前会保存玩家的物品栏、经验值、原位置�
 
 ## 版本历史
 
-### 2.0.0
+### 2.0.1
+
+- 本次正式发布包含 v2.0.0 的兼容性改造。该标签因依赖仓库不可用未发布成品。构建改从 Modrinth 读取 PlaceholderAPI 2.11.6，CI 核验依赖摘要。
 
 - 将编译基线降至 Java 8，按版本适配 Bukkit 和 PacketEvents，覆盖旧版装备、实体生成、皮肤、方块与回放保护。
 - 按 MIT 许可证公开 BaiReplay 自有源码，移除混淆和文件名随机后缀。

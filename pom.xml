@@ -7,7 +7,7 @@
 
     <groupId>com.xuebaixd</groupId>
     <artifactId>BaiReplay</artifactId>
-    <version>2.0.0</version>
+    <version>2.0.1</version>
     <packaging>jar</packaging>
 
     <licenses>
@@ -35,10 +35,12 @@
         <repository>
             <id>codemc-releases</id>
             <url>https://repo.codemc.io/repository/maven-releases/</url>
+            <snapshots><enabled>false</enabled></snapshots>
         </repository>
         <repository>
-            <id>placeholderapi</id>
-            <url>https://repo.extendedclip.com/content/repositories/placeholderapi/</url>
+            <id>modrinth</id>
+            <url>https://api.modrinth.com/maven/</url>
+            <snapshots><enabled>false</enabled></snapshots>
         </repository>
     </repositories>
 
@@ -115,9 +117,10 @@
         </dependency>
 
         <dependency>
-            <groupId>me.clip</groupId>
-            <artifactId>placeholderapi</artifactId>
-            <version>2.11.6</version>
+            <!-- PlaceholderAPI 2.11.6 发布版，仅供编译扩展，不打入插件。 -->
+            <groupId>maven.modrinth</groupId>
+            <artifactId>lKEzGugV</artifactId>
+            <version>vkuwyUC6</version>
             <scope>provided</scope>
         </dependency>
         <dependency>

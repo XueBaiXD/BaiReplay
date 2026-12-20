@@ -23,10 +23,16 @@ jobs:
             17
       - name: Build and check
         run: |
-          mvn -B -ntp verify
+          if ! mvn -B -ntp verify; then
+            # Maven Central 限流时，改用 Google 的 Central 镜像重试一次。
+            echo '<settings><mirrors><mirror><id>central-google</id><mirrorOf>central</mirrorOf><url>https://maven-central.storage-download.googleapis.com/maven2/</url></mirror></mirrors></settings>' > "$RUNNER_TEMP/central.xml"
+            export MAVEN_ARGS="-s $RUNNER_TEMP/central.xml -U -ntp"
+            mvn -B -ntp verify
+          fi
+          echo "bfea0f235da9e9d576577215acb50c74bb8122e03dcd988315b61145c7b61727  $HOME/.m2/repository/maven/modrinth/lKEzGugV/vkuwyUC6/lKEzGugV-vkuwyUC6.jar" | sha256sum -c -
           for runtime in "$JAVA_HOME_8_X64" "$JAVA_HOME_21_X64" "$JAVA_HOME_25_X64"; do
             "$runtime/bin/java" -version
-            mvn -B -ntp surefire:test -Djvm="$runtime/bin/java"
+            mvn -o -B -ntp surefire:test -Djvm="$runtime/bin/java"
           done
           version=$(sed -n 's/^    <version>\(.*\)<\/version>$/\1/p' pom.xml)
           jar="target/BaiReplay-$version.jar"
