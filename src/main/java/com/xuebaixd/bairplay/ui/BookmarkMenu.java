@@ -1,5 +1,6 @@
 package com.xuebaixd.bairplay.ui;
 
+import net.bai.baireplay.BukkitCompat;
 import com.xuebaixd.bairplay.BaiReplayPlugin;
 import com.xuebaixd.bairplay.playback.ReplaySession;
 import com.xuebaixd.bairplay.recording.GameEvent;
@@ -61,15 +62,15 @@ public final class BookmarkMenu {
 
         if (currentPage > 1) {
             inv.setItem(48, GuiItems.make(Material.ARROW, "§f上一页",
-                    List.of("§7第 §f" + (currentPage - 1) + " §7页")));
+                    java.util.Arrays.asList("§7第 §f" + (currentPage - 1) + " §7页")));
         }
 
         inv.setItem(49, GuiItems.make(Material.BARRIER, "§c返回",
-                List.of("§7回到回放菜单")));
+                java.util.Arrays.asList("§7回到回放菜单")));
 
         if (currentPage < totalPages) {
             inv.setItem(50, GuiItems.make(Material.ARROW, "§f下一页",
-                    List.of("§7第 §f" + (currentPage + 1) + " §7页")));
+                    java.util.Arrays.asList("§7第 §f" + (currentPage + 1) + " §7页")));
         }
 
         viewer.openInventory(inv);
@@ -84,22 +85,24 @@ public final class BookmarkMenu {
         for (int i = 0; i < 54; i++) inv.setItem(i, GuiItems.filler());
 
         inv.setItem(22, GuiItems.make(Material.BARRIER, "§7暂无书签",
-                List.of("§7该回放没有记录任何事件")));
+                java.util.Arrays.asList("§7该回放没有记录任何事件")));
         inv.setItem(49, GuiItems.make(Material.BARRIER, "§c返回",
-                List.of("§7回到回放菜单")));
+                java.util.Arrays.asList("§7回到回放菜单")));
 
         viewer.openInventory(inv);
     }
 
     private static ItemStack buildEventItem(ReplaySession session, GameEvent event) {
-        Material mat = switch (event.type()) {
-            case PLAYER_DEATH -> Material.SKELETON_SKULL;
-            case PLAYER_KILL -> Material.IRON_SWORD;
-            case BED_DESTROYED -> Material.RED_BED;
-            case ITEM_PICKUP -> Material.CHEST;
-            case EXPLOSION -> Material.TNT;
-            case CUSTOM -> Material.PAPER;
-        };
+        Material mat;
+        switch (event.type()) {
+            case PLAYER_DEATH: mat = BukkitCompat.SKELETON_SKULL; break;
+            case PLAYER_KILL: mat = Material.IRON_SWORD; break;
+            case BED_DESTROYED: mat = BukkitCompat.RED_BED; break;
+            case ITEM_PICKUP: mat = Material.CHEST; break;
+            case EXPLOSION: mat = Material.TNT; break;
+            case CUSTOM: mat = Material.PAPER; break;
+            default: throw new IllegalStateException("未知的回放事件类型");
+        }
 
         String time = formatTick(event.tick());
         UUID playerUuid = event.player();
@@ -124,18 +127,23 @@ public final class BookmarkMenu {
         if (skin != null) {
             return GuiItems.headFromSkin(skin, title, lore);
         }
-        return GuiItems.make(mat, title, lore);
+        ItemStack item = GuiItems.make(mat, title, lore);
+        if (event.type() == GameEventType.PLAYER_DEATH && !BukkitCompat.VERSION.atLeast(1, 13, 0)) {
+            item.setDurability((short) 0);
+        }
+        return item;
     }
 
     private static String typeName(GameEventType type) {
-        return switch (type) {
-            case PLAYER_DEATH -> "玩家死亡";
-            case PLAYER_KILL -> "玩家击杀";
-            case BED_DESTROYED -> "床被破坏";
-            case ITEM_PICKUP -> "拾取物品";
-            case EXPLOSION -> "爆炸";
-            case CUSTOM -> "自定义事件";
-        };
+        switch (type) {
+            case PLAYER_DEATH: return "玩家死亡";
+            case PLAYER_KILL: return "玩家击杀";
+            case BED_DESTROYED: return "床被破坏";
+            case ITEM_PICKUP: return "拾取物品";
+            case EXPLOSION: return "爆炸";
+            case CUSTOM: return "自定义事件";
+            default: throw new IllegalStateException("未知的回放事件类型");
+        }
     }
 
     private static String formatTick(int tick) {

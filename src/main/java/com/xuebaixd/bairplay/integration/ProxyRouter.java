@@ -3,6 +3,7 @@ package com.xuebaixd.bairplay.integration;
 import com.google.common.io.ByteArrayDataOutput;
 import com.google.common.io.ByteStreams;
 import com.xuebaixd.bairplay.BaiReplayPlugin;
+import net.bai.baireplay.ReplayAccess;
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
 
@@ -15,10 +16,8 @@ import java.sql.SQLException;
  * 协议（大厅 -> 回放服，BungeeCord Forward）：
  *   client 发送:  writeUTF("Forward") + writeUTF(目标服) + writeUTF("BaiReplay")
  *                 + writeShort(len) + payload
- *   代理投递:     回放服在 "BaiReplay" 子通道上收到 writeShort(len) + payload
- *   payload:      PLAY|玩家UUID|房间号|返回服ID
- *
- * 注意：接收端必须注册 "BaiReplay" 子通道，而不是 "BungeeCord" 主通道。
+ *   代理投递:     BungeeCord 通道上收到 writeUTF("BaiReplay") + writeShort(len) + payload
+ *   payload:      PLAY|玩家UUID|房间号|返回服ID|起始tick
  */
 public final class ProxyRouter {
 
@@ -29,6 +28,7 @@ public final class ProxyRouter {
     public static final int MAX_PAYLOAD = 32767;
 
     private final BaiReplayPlugin plugin;
+    private final java.util.Set<java.util.UUID> pending = new java.util.HashSet<>();
 
     public ProxyRouter(BaiReplayPlugin plugin) {
         this.plugin = plugin;
@@ -43,7 +43,7 @@ public final class ProxyRouter {
     public boolean isAvailable() {
         try {
             return plugin.getServer().getMessenger()
-                    .getOutgoingChannels().contains(CHANNEL);
+                    .isOutgoingChannelRegistered(plugin, CHANNEL);
         } catch (Throwable t) {
             return false;
         }
@@ -75,7 +75,8 @@ public final class ProxyRouter {
             return false;
         }
 
-        // 1. 保存返回位置，失败则中止
+        if (!ReplayAccess.requireView(player)) return false;
+        // 兼容直接调用此同步方法的已有对接。内置菜单与命令使用下方的异步入口。
         try {
             saveReturnLocation(player);
         } catch (SQLException e) {
@@ -84,13 +85,47 @@ public final class ProxyRouter {
             return false;
         }
 
-        // 2. 组装 payload
+        return dispatch(player, replayServer, roomId, startTick);
+    }
+
+    public void requestPlayback(Player player, String replayServer, String roomId, int startTick) {
+        if (!player.isOnline() || !ReplayAccess.requireView(player)) return;
+        java.util.UUID uuid = player.getUniqueId();
+        if (!pending.add(uuid)) return;
+        Location loc = player.getLocation();
+        String world = loc.getWorld().getName();
+        String origin = plugin.config().serverId();
+        org.bukkit.scheduler.BukkitScheduler scheduler = plugin.getServer().getScheduler();
+        scheduler.runTaskAsynchronously(plugin, () -> {
+            boolean ready = false;
+            try {
+                if (plugin.repository().findGameIdByRoomId(roomId) != null) {
+                    plugin.repository().saveReturnLocation(uuid, origin, world,
+                            loc.getX(), loc.getY(), loc.getZ(), loc.getYaw(), loc.getPitch());
+                    ready = true;
+                }
+            } catch (SQLException e) {
+                plugin.getLogger().warning("准备跨服回放失败: " + e.getMessage());
+            }
+            boolean saved = ready;
+            scheduler.runTask(plugin, () -> {
+                pending.remove(uuid);
+                if (!player.isOnline() || !ReplayAccess.requireView(player)) return;
+                if (!saved || !origin.equals(plugin.config().serverId())
+                        || !isAvailable() || !dispatch(player, replayServer, roomId, startTick)) {
+                    player.sendMessage("§3[§bBaiReplay§3] §c无法进入回放，请检查房间号或稍后重试");
+                }
+            });
+        });
+    }
+
+    private boolean dispatch(Player player, String replayServer, String roomId, int startTick) {
         String returnServer = plugin.config().serverId();
         byte[] payload = ("PLAY|" + player.getUniqueId() + "|" + roomId
                 + "|" + returnServer + "|" + Math.max(0, startTick))
                 .getBytes(StandardCharsets.UTF_8);
 
-        if (payload.length > MAX_PAYLOAD) {
+        if (payload.length > MAX_PAYLOAD - 256) {
             plugin.getLogger().warning("跨服 payload 过长: " + payload.length);
             player.sendMessage("§7内部错误：跨服数据过长");
             return false;

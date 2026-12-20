@@ -1,9 +1,6 @@
 package com.xuebaixd.bairplay.playback;
 
-import com.github.retrooper.packetevents.PacketEvents;
-import com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState;
-import com.github.retrooper.packetevents.util.Vector3i;
-import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerBlockChange;
+import net.bai.baireplay.BukkitCompat;
 import com.xuebaixd.bairplay.playback.data.ReplayData;
 import org.bukkit.entity.Player;
 
@@ -28,15 +25,6 @@ public final class BlockInjector {
     public static void sendRaw(Player viewer, int x, int y, int z, String blockData) {
         if (viewer == null || !viewer.isOnline()) return;
         if (blockData == null || blockData.isEmpty()) return;
-        try {
-            WrappedBlockState state = WrappedBlockState.getByString(blockData);
-            WrapperPlayServerBlockChange packet = new WrapperPlayServerBlockChange(
-                    new Vector3i(x, y, z),
-                    state.getGlobalId()
-            );
-            PacketEvents.getAPI().getPlayerManager().sendPacket(viewer, packet);
-        } catch (Exception ignored) {
-            // 方块状态解析失败时跳过，不能让单个坏包打断整场回放
-        }
+        BukkitCompat.sendBlock(viewer, x, y, z, blockData);
     }
 }

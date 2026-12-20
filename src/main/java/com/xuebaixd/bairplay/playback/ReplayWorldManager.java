@@ -4,10 +4,10 @@ import com.xuebaixd.bairplay.BaiReplayPlugin;
 import com.xuebaixd.bairplay.config.MapEntry;
 import org.bukkit.Bukkit;
 import org.bukkit.Difficulty;
-import org.bukkit.GameRule;
 import org.bukkit.World;
 import org.bukkit.WorldCreator;
 import org.bukkit.generator.ChunkGenerator;
+import static net.bai.baireplay.BukkitCompat.gameRule;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -33,9 +33,11 @@ public final class ReplayWorldManager {
 
     private World loadWorld(MapEntry entry) {
         World existing = Bukkit.getWorld(entry.world());
-        if (existing != null) {
-            applyReadOnly(existing);
-            return existing;
+        // BOTH 模式下可能正是游戏服的主世界，沿用现有世界的存档和游戏规则。
+        if (existing != null) return existing;
+        if (!new java.io.File(Bukkit.getWorldContainer(), entry.world() + "/level.dat").isFile()) {
+            plugin.getLogger().warning("找不到回放地图存档: " + entry.world());
+            return null;
         }
 
         WorldCreator creator = new WorldCreator(entry.world());
@@ -55,19 +57,16 @@ public final class ReplayWorldManager {
         world.setSpawnFlags(false, false);
         world.setStorm(false);
         world.setThundering(false);
-        world.setGameRule(GameRule.DO_MOB_SPAWNING, false);
-        world.setGameRule(GameRule.DO_DAYLIGHT_CYCLE, false);
-        world.setGameRule(GameRule.DO_WEATHER_CYCLE, false);
-        world.setGameRule(GameRule.RANDOM_TICK_SPEED, 0);
-        world.setGameRule(GameRule.DO_FIRE_TICK, false);
-        world.setGameRule(GameRule.MOB_GRIEFING, false);
-        world.setGameRule(GameRule.DO_IMMEDIATE_RESPAWN, true);
+        gameRule(world, "doMobSpawning", "SPAWN_MOBS", false);
+        gameRule(world, "doDaylightCycle", "ADVANCE_TIME", false);
+        gameRule(world, "doWeatherCycle", "ADVANCE_WEATHER", false);
+        gameRule(world, "randomTickSpeed", "RANDOM_TICK_SPEED", 0);
+        gameRule(world, "doFireTick", "FIRE_SPREAD_RADIUS_AROUND_PLAYER", 0);
+        gameRule(world, "mobGriefing", "MOB_GRIEFING", false);
+        gameRule(world, "doImmediateRespawn", "IMMEDIATE_RESPAWN", true);
     }
 
     public void unloadAll() {
-        for (World w : loadedWorlds.values()) {
-            w.setAutoSave(false);
-        }
         loadedWorlds.clear();
     }
 }

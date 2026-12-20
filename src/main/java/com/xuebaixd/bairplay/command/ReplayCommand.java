@@ -7,6 +7,7 @@ import com.xuebaixd.bairplay.playback.ReplaySession;
 import com.xuebaixd.bairplay.recording.ReplayRecorder;
 import com.xuebaixd.bairplay.storage.Highlight;
 import com.xuebaixd.bairplay.ui.ReplayBrowser;
+import net.bai.baireplay.ReplayAccess;
 import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
@@ -33,40 +34,42 @@ public final class ReplayCommand implements CommandExecutor {
                              @NotNull String label, @NotNull String[] args) {
 
         if (args.length == 0) {
-            return handleDefault(sender);
+            return !ReplayAccess.requireView(sender) || handleDefault(sender);
         }
 
-        String sub = args[0].toLowerCase();
+        String sub = args[0].toLowerCase(Locale.ROOT);
         switch (sub) {
-            case "help", "?" -> { printHelp(sender); return true; }
-            case "list"      -> { requireAdmin(sender, () -> handleList(sender)); return true; }
-            case "start"     -> { requireAdmin(sender, () -> handleStart(sender, args)); return true; }
-            case "stoprec"   -> { requireAdmin(sender, () -> handleStopRec(sender, args)); return true; }
-            case "delete"    -> { handleDelete(sender, args); return true; }
-            case "info"      -> { handleInfo(sender, args); return true; }
-            case "highlight" -> { handleHighlight(sender, args); return true; }
-            case "highlights"-> { requireAdmin(sender, () -> handleHighlights(sender, args)); return true; }
-            case "hlreview"  -> { requireAdmin(sender, () -> handleHlReview(sender, args)); return true; }
-            case "cleanup"   -> { requireAdmin(sender, () -> handleCleanup(sender)); return true; }
-            case "reload"    -> { requireAdmin(sender, () -> handleReload(sender)); return true; }
-            case "stop"      -> { handleStopSelf(sender); return true; }
-            case "seek"      -> { handleSeek(sender, args); return true; }
-            default          -> { return handleRoomId(sender, sub); }
+            case "help":
+            case "?": { if (ReplayAccess.requireView(sender)) printHelp(sender); return true; }
+            case "list": { requireAdmin(sender, () -> handleList(sender)); return true; }
+            case "start": { requireAdmin(sender, () -> handleStart(sender, args)); return true; }
+            case "stoprec": { requireAdmin(sender, () -> handleStopRec(sender, args)); return true; }
+            case "delete": { handleDelete(sender, args); return true; }
+            case "info": { if (ReplayAccess.requireView(sender)) handleInfo(sender, args); return true; }
+            case "highlight": { handleHighlight(sender, args); return true; }
+            case "highlights": { requireAdmin(sender, () -> handleHighlights(sender, args)); return true; }
+            case "hlreview": { requireAdmin(sender, () -> handleHlReview(sender, args)); return true; }
+            case "cleanup": { requireAdmin(sender, () -> handleCleanup(sender)); return true; }
+            case "reload": { requireAdmin(sender, () -> handleReload(sender)); return true; }
+            case "stop": { handleStopSelf(sender); return true; }
+            case "seek": { if (ReplayAccess.requireView(sender)) handleSeek(sender, args); return true; }
+            default: { return !ReplayAccess.requireView(sender) || handleRoomId(sender, sub); }
         }
     }
 
     private boolean handleDefault(CommandSender sender) {
-        if (!(sender instanceof Player player)) {
+        if (!(sender instanceof Player)) {
             printHelp(sender);
             return true;
         }
+        Player player = (Player) sender;
 
         if (!plugin.mode().canViewReplay()) {
             player.sendMessage("§7本服不支持查看回放，请前往大厅使用 §f/replay");
             return true;
         }
 
-        if (!plugin.isPlaybackAvailable()) {
+        if (!plugin.mode().canOpenBrowser(plugin.isPlaybackAvailable())) {
             player.sendMessage("§7回放模块未启用 §8- §7请检查 PacketEvents 是否安装并重启");
             return true;
         }
@@ -76,10 +79,11 @@ public final class ReplayCommand implements CommandExecutor {
     }
 
     private boolean handleRoomId(CommandSender sender, String roomId) {
-        if (!(sender instanceof Player player)) {
+        if (!(sender instanceof Player)) {
             sender.sendMessage("§7该命令只能由玩家执行");
             return true;
         }
+        Player player = (Player) sender;
 
         // 格式校验
         String normalized = roomId.toLowerCase().trim();
@@ -106,9 +110,7 @@ public final class ReplayCommand implements CommandExecutor {
                 return true;
             }
             player.sendMessage("§7正在传送你到回放服...");
-            if (!plugin.proxyRouter().sendToReplayServer(player, replayServer, normalized)) {
-                player.sendMessage("§7传送失败，请稍后重试");
-            }
+            plugin.proxyRouter().requestPlayback(player, replayServer, normalized, 0);
         } else {
             if (!plugin.isPlaybackAvailable()) {
                 player.sendMessage("§7回放模块未启用 §8- §7请检查 PacketEvents 是否安装并重启");
@@ -170,7 +172,7 @@ public final class ReplayCommand implements CommandExecutor {
     }
 
     /**
-     * 查询单个回放的元数据（任何人可用）。
+     * 查询单个回放的元数据。
      */
     private void handleInfo(CommandSender sender, String[] args) {
         if (args.length < 2) {
@@ -189,7 +191,7 @@ public final class ReplayCommand implements CommandExecutor {
         plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
             String message;
             try {
-                var meta = plugin.repository().loadMetadataByRoomId(roomId);
+                com.xuebaixd.bairplay.storage.ReplayMetadata meta = plugin.repository().loadMetadataByRoomId(roomId);
                 message = meta == null ? "§7未找到回放 §f" + roomId : formatInfo(meta);
             } catch (Exception e) {
                 plugin.getLogger().warning("查询回放失败: " + e.getMessage());
@@ -234,14 +236,12 @@ public final class ReplayCommand implements CommandExecutor {
     // =====================================================
 
     private void handleHighlight(CommandSender sender, String[] args) {
-        if (!(sender instanceof Player player)) {
+        if (!(sender instanceof Player)) {
             sender.sendMessage("§7该子命令只能由玩家执行");
             return;
         }
-        if (!player.hasPermission("bairplay.highlight")) {
-            player.sendMessage("§7你没有权限提交高光");
-            return;
-        }
+        Player player = (Player) sender;
+        if (!ReplayAccess.requireHighlight(player)) return;
         if (plugin.playbackManager() == null) {
             player.sendMessage("§7当前不在回放中");
             return;
@@ -263,10 +263,12 @@ public final class ReplayCommand implements CommandExecutor {
         int status = Highlight.STATUS_PENDING;
         if (args.length > 1) {
             switch (args[1].toLowerCase()) {
-                case "all" -> status = -1;
-                case "approved", "ok" -> status = Highlight.STATUS_APPROVED;
-                case "rejected", "no" -> status = Highlight.STATUS_REJECTED;
-                default -> {
+                case "all": status = -1; break;
+                case "approved":
+                case "ok": status = Highlight.STATUS_APPROVED; break;
+                case "rejected":
+                case "no": status = Highlight.STATUS_REJECTED; break;
+                default: {
                 }
             }
         }
@@ -277,7 +279,7 @@ public final class ReplayCommand implements CommandExecutor {
         plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
             String message;
             try {
-                var list = plugin.repository().listHighlights(queryStatus, 20);
+                List<Highlight> list = plugin.repository().listHighlights(queryStatus, 20);
                 if (list.isEmpty()) {
                     message = "§7没有符合条件的高光";
                 } else {
@@ -323,9 +325,11 @@ public final class ReplayCommand implements CommandExecutor {
 
         int status;
         switch (args[2].toLowerCase()) {
-            case "approve", "ok" -> status = Highlight.STATUS_APPROVED;
-            case "reject", "no" -> status = Highlight.STATUS_REJECTED;
-            default -> {
+            case "approve":
+            case "ok": status = Highlight.STATUS_APPROVED; break;
+            case "reject":
+            case "no": status = Highlight.STATUS_REJECTED; break;
+            default: {
                 sender.sendMessage("§7用法: §f/replay hlreview <id> <approve|reject>");
                 return;
             }
@@ -354,7 +358,8 @@ public final class ReplayCommand implements CommandExecutor {
      * 隐藏子命令：聊天时间轴点击时由客户端执行，跳到指定秒数。
      */
     private void handleSeek(CommandSender sender, String[] args) {
-        if (!(sender instanceof Player player)) return;
+        if (!(sender instanceof Player)) return;
+        Player player = (Player) sender;
         if (args.length < 2) return;
 
         ReplaySession session = plugin.playbackManager() == null
@@ -374,10 +379,11 @@ public final class ReplayCommand implements CommandExecutor {
     }
 
     private void handleStopSelf(CommandSender sender) {
-        if (!(sender instanceof Player p)) {
+        if (!(sender instanceof Player)) {
             sender.sendMessage("§7该子命令只能由玩家执行");
             return;
         }
+        Player p = (Player) sender;
         if (plugin.playbackManager() == null || !plugin.playbackManager().isInReplay(p)) {
             sender.sendMessage("§7你不在回放中");
             return;
@@ -413,7 +419,8 @@ public final class ReplayCommand implements CommandExecutor {
                 if (p != null) players.add(p.getUniqueId());
                 else notFound.add(args[i]);
             }
-        } else if (sender instanceof Player self) {
+        } else if (sender instanceof Player) {
+            Player self = (Player) sender;
             players.add(self.getUniqueId());
         } else {
             sender.sendMessage("§7控制台执行时必须指定至少一个玩家名");

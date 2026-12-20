@@ -30,6 +30,10 @@ public enum ServerMode {
         return this == LOBBY;
     }
 
+    public boolean canOpenBrowser(boolean localPlaybackAvailable) {
+        return isLobby() || (isReplay() && localPlaybackAvailable);
+    }
+
     public static ServerMode parse(String raw) {
         if (raw == null) return BOTH;
         try {

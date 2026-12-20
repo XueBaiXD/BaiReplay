@@ -1,13 +1,11 @@
 package com.xuebaixd.bairplay.ui;
 
+import net.bai.baireplay.BukkitCompat;
 import com.xuebaixd.bairplay.BaiReplayPlugin;
 import com.xuebaixd.bairplay.mode.ServerMode;
 import com.xuebaixd.bairplay.playback.ReplaySession;
 import com.xuebaixd.bairplay.recording.GameEvent;
-import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.event.ClickEvent;
-import net.kyori.adventure.text.event.HoverEvent;
-import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
+import net.bai.baireplay.ReplayAccess;
 import org.bukkit.ChatColor;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
@@ -15,11 +13,14 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.player.PlayerInteractEntityEvent;
+import org.bukkit.event.player.PlayerPickupItemEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
-import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -39,6 +40,28 @@ public final class UiListener implements Listener {
     private boolean inReplay(Player player) {
         return plugin.playbackManager() != null
                 && plugin.playbackManager().isInReplay(player);
+    }
+
+    // 1.8 没有 setInvulnerable，所有版本都要保护真实玩家和地图里的实体。
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onDamage(EntityDamageEvent event) {
+        if (event.getEntity() instanceof Player && inReplay((Player) event.getEntity())) {
+            event.setCancelled(true);
+        }
+        if (event instanceof EntityDamageByEntityEvent) {
+            org.bukkit.entity.Entity damager = ((EntityDamageByEntityEvent) event).getDamager();
+            if (damager instanceof Player && inReplay((Player) damager)) event.setCancelled(true);
+        }
+    }
+
+    @EventHandler
+    public void onEntityInteract(PlayerInteractEntityEvent event) {
+        if (inReplay(event.getPlayer())) event.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onPickup(PlayerPickupItemEvent event) {
+        if (inReplay(event.getPlayer())) event.setCancelled(true);
     }
 
     // =====================================================
@@ -74,46 +97,54 @@ public final class UiListener implements Listener {
         int slot = player.getInventory().getHeldItemSlot();
 
         switch (slot) {
-            case 0 -> {
+            case 0: {
                 if (item.getType() == Material.COMPASS) PlayerSelectMenu.open(plugin, player);
+                break;
             }
-            case 1 -> {
-                if (item.getType() == Material.CLOCK) {
+            case 1: {
+                if (item.getType() == BukkitCompat.CLOCK) {
                     double s = Math.max(0.25, session.getSpeed() - 0.25);
                     session.setSpeed(s);
                     player.sendMessage("§7播放速度: §f" + s + "x");
                 }
+                break;
             }
-            case 3 -> {
-                if (item.getType() == Material.PLAYER_HEAD) {
+            case 3: {
+                if (item.getType() == BukkitCompat.PLAYER_HEAD) {
                     session.skipSeconds(-interval);
                     player.sendMessage("§7后退 §f" + interval + " §7秒");
                 }
+                break;
             }
-            case 4 -> {
+            case 4: {
                 if (item.getType() == Material.BOOK) {
                     boolean next = !session.isPaused();
                     session.setPaused(next);
                     player.sendMessage(next ? "§7已暂停" : "§7已继续");
                 }
+                break;
             }
-            case 5 -> {
-                if (item.getType() == Material.PLAYER_HEAD) {
+            case 5: {
+                if (item.getType() == BukkitCompat.PLAYER_HEAD) {
                     session.skipSeconds(interval);
                     player.sendMessage("§7前进 §f" + interval + " §7秒");
                 }
+                break;
             }
-            case 7 -> {
-                if (item.getType() == Material.CLOCK) {
+            case 7: {
+                if (item.getType() == BukkitCompat.CLOCK) {
                     double s = Math.min(4.0, session.getSpeed() + 0.25);
                     session.setSpeed(s);
                     player.sendMessage("§7播放速度: §f" + s + "x");
                 }
+                break;
             }
-            case 8 -> {
+            case 8: {
                 if (item.getType() == Material.NETHER_STAR) ControlMenu.open(plugin, player);
+                break;
             }
-            default -> {
+            default: {
+                break;
             }
         }
     }
@@ -126,38 +157,40 @@ public final class UiListener implements Listener {
         e.getPlayer().sendMessage("§7回放中不能丢弃控制物品");
     }
 
-    /** 回放中禁止主副手互换 */
-    @EventHandler
-    public void onSwapHands(PlayerSwapHandItemsEvent e) {
-        if (inReplay(e.getPlayer())) {
-            e.setCancelled(true);
-        }
-    }
-
     // =====================================================
     // 菜单点击 / 拖拽
     // =====================================================
 
     @EventHandler
     public void onClick(InventoryClickEvent e) {
+        if (e.getWhoClicked() instanceof Player && inReplay((Player) e.getWhoClicked())) e.setCancelled(true);
         InventoryHolder holder = e.getInventory().getHolder();
-        if (!(holder instanceof ReplayGuiHolder guiHolder)) return;
+        if (!(holder instanceof ReplayGuiHolder)) return;
+        ReplayGuiHolder guiHolder = (ReplayGuiHolder) holder;
 
         e.setCancelled(true);
-        if (!(e.getWhoClicked() instanceof Player viewer)) return;
+        if (!(e.getWhoClicked() instanceof Player)) return;
+        Player viewer = (Player) e.getWhoClicked();
 
         int slot = e.getRawSlot();
         if (slot < 0 || slot >= e.getInventory().getSize()) return;
 
         ItemStack clicked = e.getCurrentItem();
 
+        if ((guiHolder.type() == ReplayGuiHolder.Type.REPLAY_BROWSER
+                || guiHolder.type() == ReplayGuiHolder.Type.HIGHLIGHT_MENU)
+                && !ReplayAccess.requireView(viewer)) {
+            viewer.closeInventory();
+            return;
+        }
+
         switch (guiHolder.type()) {
-            case CONTROL_MENU -> handleControl(viewer, slot);
-            case SETTINGS_MENU -> handleSettings(viewer, slot, e.isLeftClick());
-            case BOOKMARK_MENU -> handleBookmark(viewer, guiHolder, slot);
-            case REPLAY_BROWSER -> handleBrowser(viewer, guiHolder, slot, clicked);
-            case PLAYER_SELECT -> handlePlayerSelect(viewer, slot, e.isRightClick());
-            case HIGHLIGHT_MENU -> handleHighlightMenu(viewer, guiHolder, slot, clicked);
+            case CONTROL_MENU: handleControl(viewer, slot); break;
+            case SETTINGS_MENU: handleSettings(viewer, slot, e.isLeftClick()); break;
+            case BOOKMARK_MENU: handleBookmark(viewer, guiHolder, slot); break;
+            case REPLAY_BROWSER: handleBrowser(viewer, guiHolder, slot, clicked); break;
+            case PLAYER_SELECT: handlePlayerSelect(viewer, slot, e.isRightClick()); break;
+            case HIGHLIGHT_MENU: handleHighlightMenu(viewer, guiHolder, slot, clicked); break;
         }
     }
 
@@ -167,7 +200,8 @@ public final class UiListener implements Listener {
      */
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onDrag(InventoryDragEvent e) {
-        if (e.getView().getTopInventory().getHolder() instanceof ReplayGuiHolder) {
+        if (e.getInventory().getHolder() instanceof ReplayGuiHolder
+                || (e.getWhoClicked() instanceof Player && inReplay((Player) e.getWhoClicked()))) {
             e.setCancelled(true);
         }
     }
@@ -177,28 +211,29 @@ public final class UiListener implements Listener {
         if (session == null) { viewer.closeInventory(); return; }
 
         switch (slot) {
-            case 0 -> SettingsMenu.open(plugin, viewer);
-            case 2 -> BookmarkMenu.open(plugin, viewer, 1);
-            case 4 -> {
+            case 0: SettingsMenu.open(plugin, viewer); break;
+            case 2: BookmarkMenu.open(plugin, viewer, 1); break;
+            case 4: {
                 String roomId = session.data().roomId();
                 viewer.closeInventory();
 
                 // 跟 Hypixel 一样：点击直接复制房间号
-                viewer.sendMessage(LegacyComponentSerializer.legacySection()
-                        .deserialize("§7回放房间号: §f" + roomId + " §8(点击复制)")
-                        .clickEvent(ClickEvent.copyToClipboard(roomId))
-                        .hoverEvent(HoverEvent.showText(Component.text("§7点击复制房间号"))));
+                BukkitCompat.clickable(viewer, "§7回放房间号: §f" + roomId + " §8(点击复制)", roomId, true);
                 viewer.sendMessage("§7把房间号发给好友，他们可以输入 §f/replay " + roomId);
+                break;
             }
-            case 6 -> {
+            case 6: {
                 viewer.closeInventory();
                 plugin.highlightService().submit(viewer, session, "");
+                break;
             }
-            case 8 -> {
+            case 8: {
                 viewer.closeInventory();
                 plugin.playbackManager().stopSession(viewer);
+                break;
             }
-            default -> {
+            default: {
+                break;
             }
         }
     }
@@ -208,43 +243,51 @@ public final class UiListener implements Listener {
         if (session == null) { viewer.closeInventory(); return; }
 
         switch (slot) {
-            case 10 -> {
+            case 10: {
                 session.setShowChatMessages(!session.isShowChatMessages());
                 SettingsMenu.open(plugin, viewer);
+                break;
             }
-            case 11 -> {
+            case 11: {
                 session.setProgressVisible(!session.isProgressVisible());
                 SettingsMenu.open(plugin, viewer);
+                break;
             }
-            case 12 -> {
+            case 12: {
                 session.setShowOtherPlayers(!session.isShowOtherPlayers());
                 SettingsMenu.open(plugin, viewer);
+                break;
             }
-            case 13 -> {
+            case 13: {
                 session.setNightVision(!session.isNightVision());
                 SettingsMenu.open(plugin, viewer);
+                break;
             }
-            case 14 -> {
+            case 14: {
                 session.setChatTimeline(!session.isChatTimeline());
                 SettingsMenu.open(plugin, viewer);
+                break;
             }
-            case 15 -> {
+            case 15: {
                 double delta = leftClick ? 0.25 : -0.25;
                 session.setSpeed(session.getSpeed() + delta);
                 SettingsMenu.open(plugin, viewer);
+                break;
             }
-            case 16 -> {
+            case 16: {
                 int cur = plugin.config().replay().fastForwardInterval();
                 viewer.sendMessage("§7快进间隔为 §f" + cur + " 秒（改 replay.yml 后 reload 生效）");
                 SettingsMenu.open(plugin, viewer);
+                break;
             }
-            case 17 -> {
+            case 17: {
                 double delta = leftClick ? 0.25 : -0.25;
                 session.setFlySpeedMultiplier(session.getFlySpeedMultiplier() + delta);
                 SettingsMenu.open(plugin, viewer);
+                break;
             }
-            case 22 -> ControlMenu.open(plugin, viewer);
-            default -> SettingsMenu.open(plugin, viewer);
+            case 22: ControlMenu.open(plugin, viewer); break;
+            default: SettingsMenu.open(plugin, viewer); break;
         }
     }
 
@@ -269,7 +312,7 @@ public final class UiListener implements Listener {
 
         if (slot < 0 || slot >= 45) return;
 
-        var events = session.data().events();
+        java.util.List<GameEvent> events = session.data().events();
         int fromIndex = (currentPage - 1) * 45;
         int eventIndex = fromIndex + slot;
 
@@ -285,14 +328,15 @@ public final class UiListener implements Listener {
     }
 
     private String eventName(GameEvent event) {
-        return switch (event.type()) {
-            case PLAYER_DEATH -> "玩家死亡";
-            case PLAYER_KILL -> "玩家击杀";
-            case BED_DESTROYED -> "床被破坏";
-            case ITEM_PICKUP -> "拾取物品";
-            case EXPLOSION -> "爆炸";
-            case CUSTOM -> "自定义事件";
-        };
+        switch (event.type()) {
+            case PLAYER_DEATH: return "玩家死亡";
+            case PLAYER_KILL: return "玩家击杀";
+            case BED_DESTROYED: return "床被破坏";
+            case ITEM_PICKUP: return "拾取物品";
+            case EXPLOSION: return "爆炸";
+            case CUSTOM: return "自定义事件";
+            default: throw new IllegalStateException("未知的回放事件类型");
+        }
     }
 
     private void handlePlayerSelect(Player viewer, int slot, boolean rightClick) {
@@ -344,7 +388,7 @@ public final class UiListener implements Listener {
         }
 
         if (slot == 49) {
-            var mapIds = new ArrayList<>(plugin.config().replay().maps().keySet());
+            java.util.List<String> mapIds = new ArrayList<>(plugin.config().replay().maps().keySet());
             int idx = filterMap == null ? -1 : mapIds.indexOf(filterMap);
             String nextFilter = (idx + 1 < mapIds.size()) ? mapIds.get(idx + 1) : null;
             ReplayBrowser.open(plugin, viewer, nextFilter, 1);
@@ -384,9 +428,7 @@ public final class UiListener implements Listener {
                     return;
                 }
                 viewer.sendMessage("§7正在传送你到回放服...");
-                if (!plugin.proxyRouter().sendToReplayServer(viewer, replayServer, roomId)) {
-                    viewer.sendMessage("§7传送失败，请稍后重试");
-                }
+                plugin.proxyRouter().requestPlayback(viewer, replayServer, roomId, 0);
             } else {
                 if (!plugin.isPlaybackAvailable()) {
                     viewer.sendMessage("§7回放模块未启用 §8- §7请检查 PacketEvents 是否安装并重启");
@@ -445,9 +487,7 @@ public final class UiListener implements Listener {
                 return;
             }
             viewer.sendMessage("§7正在传送你到回放服...");
-            if (!plugin.proxyRouter().sendToReplayServer(viewer, replayServer, roomId, tick)) {
-                viewer.sendMessage("§7传送失败，请稍后重试");
-            }
+            plugin.proxyRouter().requestPlayback(viewer, replayServer, roomId, tick);
         } else {
             if (!plugin.isPlaybackAvailable()) {
                 viewer.sendMessage("§7回放模块未启用 §8- §7请检查 PacketEvents 是否安装并重启");
@@ -460,7 +500,7 @@ public final class UiListener implements Listener {
     /** 优先读 localizedName 里的精确 tick，读不到再退回显示名里的 mm:ss。 */
     private static int parseHighlightTick(ItemMeta meta, String timeText) {
         try {
-            String localized = meta.getLocalizedName();
+            String localized = BukkitCompat.localized(meta);
             if (localized != null && localized.startsWith("bairplay:tick:")) {
                 return Integer.parseInt(localized.substring("bairplay:tick:".length()));
             }

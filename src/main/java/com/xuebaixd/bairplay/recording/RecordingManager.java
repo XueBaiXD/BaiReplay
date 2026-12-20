@@ -1,5 +1,6 @@
 package com.xuebaixd.bairplay.recording;
 
+import net.bai.baireplay.BukkitCompat;
 import com.xuebaixd.bairplay.BaiReplayPlugin;
 import com.xuebaixd.bairplay.config.MapEntry;
 import com.xuebaixd.bairplay.recording.serializer.ReplaySerializer;
@@ -20,12 +21,23 @@ import org.bukkit.scheduler.BukkitTask;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import net.bai.baireplay.ReplayIntegrity;
 
 public final class RecordingManager {
 
     private final BaiReplayPlugin plugin;
     private final ReplayRepository repository;
     private final RoomIdGenerator roomIdGenerator;
+    // 插件禁用时 Bukkit 不再接受调度任务。独立的写入队列可以先排空再关闭连接池。
+    private final ExecutorService writer = Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "BaiReplay-save");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private volatile boolean closing;
 
     private final Map<String, ReplayRecorder> recorders = new ConcurrentHashMap<>();
     private final Map<String, BukkitTask> sampleTasks = new ConcurrentHashMap<>();
@@ -46,12 +58,16 @@ public final class RecordingManager {
     }
 
     public String startRecording(String gameId, String mapId, Collection<UUID> players) {
+        if (closing) throw new IllegalStateException("录制模块正在关闭");
+        if (gameId == null || gameId.trim().isEmpty() || gameId.length() > 32) {
+            throw new IllegalArgumentException("gameId 长度须为 1 至 32 个字符");
+        }
         if (recorders.containsKey(gameId)) {
             throw new IllegalStateException("该 gameId 已在录制中: " + gameId);
         }
         MapEntry mapEntry = plugin.config().replay().find(mapId);
         if (mapEntry == null) {
-            throw new IllegalArgumentException("地图未在 config.yml 登记: " + mapId);
+            throw new IllegalArgumentException("地图未在 replay.yml 登记: " + mapId);
         }
 
         // 从异步预生成池取号，主线程不查库
@@ -107,8 +123,11 @@ public final class RecordingManager {
     private void sampleTick(ReplayRecorder recorder) {
         int tick = recorder.incrementTick();
 
+        int remaining = RecordingConstants.sampleLimit(plugin.config().recording().maxSamples())
+                - recorder.playerStateCount();
         boolean anyOnline = false;
         for (UUID uuid : recorder.playerUuids()) {
+            if (remaining <= 0) break;
             Player p = Bukkit.getPlayer(uuid);
             if (p == null || !p.isOnline()) continue;
 
@@ -116,6 +135,7 @@ public final class RecordingManager {
             PlayerState state = captureState(p);
             if (recorder.shouldSample(uuid, state, tick)) {
                 recorder.pushPlayerState(tick, state);
+                remaining--;
             }
         }
 
@@ -136,7 +156,7 @@ public final class RecordingManager {
             Map.Entry<UUID, TrackedEntity> entry = it.next();
             TrackedEntity track = entry.getValue();
 
-            Entity entity = Bukkit.getEntity(entry.getKey());
+            Entity entity = track.entity.get();
             if (entity == null || !entity.isValid() || entity.isDead()) {
                 recorder.pushEntityDespawn(new EntityDespawn(tick, entry.getKey()));
                 it.remove();
@@ -175,7 +195,7 @@ public final class RecordingManager {
             if (tracked.containsKey(entity.getUniqueId())) continue;
 
             Location loc = entity.getLocation();
-            tracked.put(entity.getUniqueId(), new TrackedEntity(loc));
+            tracked.put(entity.getUniqueId(), new TrackedEntity(entity, loc));
             recorder.pushEntitySpawn(new EntitySpawn(
                     recorder.currentTick(),
                     entity.getUniqueId(),
@@ -215,7 +235,10 @@ public final class RecordingManager {
         private float yaw, pitch;
         private int samples;
 
-        private TrackedEntity(Location loc) {
+        private final java.lang.ref.WeakReference<Entity> entity;
+
+        private TrackedEntity(Entity entity, Location loc) {
+            this.entity = new java.lang.ref.WeakReference<>(entity);
             update(loc);
         }
 
@@ -269,9 +292,9 @@ public final class RecordingManager {
         }
 
         // 3. 采样超量保护（防内存打爆）
-        int maxSamples = plugin.config().recording().maxSamples();
-        if (maxSamples > 0 && recorder.playerStateCount() > maxSamples) {
-            plugin.getLogger().warning("[录制] 状态样本超过上限 " + maxSamples
+        int maxSamples = RecordingConstants.sampleLimit(plugin.config().recording().maxSamples());
+        if (recorder.formatLimitReached() || recorder.playerStateCount() >= maxSamples) {
+            plugin.getLogger().warning("[录制] 已达到采样或回放格式上限"
                     + "，自动停止 gameId=" + gameId);
             stopRecording(gameId);
             return false;
@@ -282,8 +305,8 @@ public final class RecordingManager {
 
     private PlayerState captureState(Player p) {
         Location loc = p.getLocation();
-        ItemStack main = p.getInventory().getItemInMainHand();
-        ItemStack off = p.getInventory().getItemInOffHand();
+        ItemStack main = BukkitCompat.hand(p.getInventory(), false);
+        ItemStack off = BukkitCompat.hand(p.getInventory(), true);
 
         ItemStack[] armor = p.getInventory().getArmorContents();
         // 顺序固定：boots, leggings, chestplate, helmet
@@ -297,7 +320,7 @@ public final class RecordingManager {
                 loc.getX(), loc.getY(), loc.getZ(),
                 loc.getYaw(), loc.getPitch(),
                 (float) p.getHealth(),
-                (float) p.getAbsorptionAmount(),
+                BukkitCompat.absorption(p),
                 p.isSneaking(), p.isSprinting(), p.isOnGround(),
                 materialName(main), materialName(off),
                 helmet, chestplate, leggings, boots
@@ -324,9 +347,10 @@ public final class RecordingManager {
             playerToGame.remove(uuid, gameId);
         }
 
-        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+        long endTime = System.currentTimeMillis();
+        int chunkSize = plugin.config().database().chunkSizeKb();
+        writer.execute(() -> {
             try {
-                long endTime = System.currentTimeMillis();
                 byte[] data = ReplaySerializer.serialize(recorder, endTime);
 
                 ReplayMetadata meta = new ReplayMetadata(
@@ -336,19 +360,20 @@ public final class RecordingManager {
                         (int) (endTime - recorder.startTime()),
                         recorder.players().size(), recorder.players(),
                         RecordingConstants.FORMAT_VERSION,
-                        data.length, sha256(data),
+                        data.length, ReplayIntegrity.sha256(data),
                         System.currentTimeMillis(), 0L
                 );
 
                 repository.saveReplay(meta, data,
                         recorder.retentionMinutes(),
-                        plugin.config().database().chunkSizeKb());
+                        chunkSize);
 
                 plugin.getLogger().info("[录制] 已保存 gameId=" + gameId
                         + " roomId=" + recorder.roomId()
                         + " 大小=" + data.length + " 字节");
 
                 // 给参局玩家发送回放保存提示
+                if (closing || !plugin.isEnabled()) return;
                 plugin.getServer().getScheduler().runTask(plugin, () -> {
                     for (UUID uuid : recorder.playerUuids()) {
                         Player p = Bukkit.getPlayer(uuid);
@@ -382,7 +407,7 @@ public final class RecordingManager {
 
     /** 记录一条聊天消息。不在录制中时静默忽略。 */
     public void pushChat(Player player, String message) {
-        if (player == null || message == null || message.isBlank()) return;
+        if (player == null || message == null || message.trim().isEmpty()) return;
         String gameId = playerToGame.get(player.getUniqueId());
         if (gameId == null) return;
         ReplayRecorder recorder = recorders.get(gameId);
@@ -434,25 +459,20 @@ public final class RecordingManager {
     }
 
     public void shutdown() {
-        for (BukkitTask t : sampleTasks.values()) {
-            try { t.cancel(); } catch (Exception ignored) {}
+        closing = true;
+        for (String gameId : new ArrayList<>(recorders.keySet())) {
+            stopRecording(gameId);
         }
-        sampleTasks.clear();
-        recorders.clear();
-        emptyTicks.clear();
-        trackedEntities.clear();
-        playerToGame.clear();
-    }
-
-    private static String sha256(byte[] data) {
+        writer.shutdown();
         try {
-            var md = java.security.MessageDigest.getInstance("SHA-256");
-            byte[] hash = md.digest(data);
-            StringBuilder sb = new StringBuilder(hash.length * 2);
-            for (byte b : hash) sb.append(String.format("%02x", b));
-            return sb.toString();
-        } catch (Exception e) {
-            return "";
+            if (!writer.awaitTermination(30, TimeUnit.SECONDS)) {
+                plugin.getLogger().severe("[录制] 等待写入超时，部分回放可能未保存");
+                writer.shutdownNow();
+            }
+        } catch (InterruptedException ex) {
+            writer.shutdownNow();
+            Thread.currentThread().interrupt();
+            plugin.getLogger().warning("[录制] 等待写入被中断");
         }
     }
 }

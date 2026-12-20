@@ -1,5 +1,7 @@
 package com.xuebaixd.bairplay;
 
+import net.bai.baireplay.ServerVersion;
+import net.bai.baireplay.BukkitCompat;
 import com.xuebaixd.bairplay.api.BaiReplayAPI;
 import com.xuebaixd.bairplay.api.BaiReplayAPIImpl;
 import com.xuebaixd.bairplay.command.ReplayCommand;
@@ -38,20 +40,18 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 
-import java.nio.charset.StandardCharsets;
+import net.bai.baireplay.ReplayTransfer;
 import java.sql.SQLException;
-import java.util.Locale;
-import java.util.regex.Pattern;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
 
-public final class BaiReplayPlugin extends JavaPlugin {
+/** 保留 1.0.x 的插件类型和 getInstance().getApi() 调用方式。 */
+public abstract class BaiReplayPlugin extends JavaPlugin {
 
     private static BaiReplayPlugin instance;
 
-    private static final String BUNGEECORD_CHANNEL = "BungeeCord";
-    private static final String SUB_CHANNEL = "BaiReplay";
-
-    /** 6-7 位小写字母/数字，与 RoomIdGenerator 保持一致 */
-    private static final Pattern ROOM_ID_PATTERN = Pattern.compile("^[a-z0-9]{6,7}$");
+    private final Map<UUID, ReplayTransfer> pendingTransfers = new HashMap<>();
 
     private ConfigManager configManager;
     private PluginConfig config;
@@ -120,8 +120,9 @@ public final class BaiReplayPlugin extends JavaPlugin {
 
         if (config.mode().isRecorder()) {
             this.recordingManager = new RecordingManager(this, replayRepository, roomIdGenerator);
-            getServer().getPluginManager().registerEvents(
-                    new BlockChangeListener(recordingManager), this);
+            BlockChangeListener blocks = new BlockChangeListener(recordingManager);
+            getServer().getPluginManager().registerEvents(blocks, this);
+            blocks.registerBlockExplosions(this);
             getServer().getPluginManager().registerEvents(
                     new PlayerActionListener(recordingManager), this);
             getServer().getPluginManager().registerEvents(
@@ -136,7 +137,7 @@ public final class BaiReplayPlugin extends JavaPlugin {
         if (config.mode().isReplay()) {
             if (!packetEventsAvailable) {
                 getLogger().severe("§7回放模块: §c未启用 §8- §f未检测到 PacketEvents");
-                getLogger().severe("§7  PacketEvents 是回放的核心依赖，请安装 2.7.0+ 后重启服务器");
+                getLogger().severe("§7  PacketEvents 是回放的核心依赖，请安装与服务端匹配的 2.15.1 或兼容版本 后重启服务器");
             } else {
                 this.replayWorldManager = new ReplayWorldManager(this);
                 this.playbackIsolation = new PlaybackIsolation(this);
@@ -157,7 +158,7 @@ public final class BaiReplayPlugin extends JavaPlugin {
         if (isProxyEnvironment()) {
             try {
                 this.proxyRouter = new ProxyRouter(this);
-                registerIncomingChannel();
+                if (playbackManager != null) registerIncomingChannel();
                 getLogger().info("§7跨服通信: §a已启用");
             } catch (Exception e) {
                 getLogger().warning("§7跨服通信失败: §f" + e.getMessage());
@@ -168,6 +169,7 @@ public final class BaiReplayPlugin extends JavaPlugin {
         }
 
         getServer().getPluginManager().registerEvents(new UiListener(this), this);
+        BukkitCompat.registerOptionalEvents(this);
         registerPlayerLifecycleListeners();
 
         if (config.mode().isLobby()) {
@@ -220,7 +222,7 @@ public final class BaiReplayPlugin extends JavaPlugin {
 
         if (incomingChannelRegistered) {
             try {
-                getServer().getMessenger().unregisterIncomingPluginChannel(this, SUB_CHANNEL);
+                getServer().getMessenger().unregisterIncomingPluginChannel(this, ProxyRouter.CHANNEL);
             } catch (Exception ignored) {}
             incomingChannelRegistered = false;
         }
@@ -242,6 +244,7 @@ public final class BaiReplayPlugin extends JavaPlugin {
         }
 
         instance = null;
+        pendingTransfers.clear();
         getLogger().info("§7感谢使用 BaiReplay，再见！");
         getLogger().info("§8§m================================================");
     }
@@ -276,29 +279,15 @@ public final class BaiReplayPlugin extends JavaPlugin {
     // 初始化辅助
     // =====================================================
 
-    /**
-     * 版本检查：插件按 Paper 1.20.1 API + Java 17 编译，
-     * 允许在 1.20.x / 1.21.x 上运行；更旧的端直接拒绝，避免半残状态。
-     */
     private boolean checkServerVersion() {
-        String bukkitVersion = getServer().getBukkitVersion();
-        try {
-            String numeric = bukkitVersion.split("-")[0];
-            String[] parts = numeric.split("\\.");
-            int major = Integer.parseInt(parts[0]);
-            int minor = Integer.parseInt(parts[1]);
-
-            if (major > 1 || (major == 1 && minor >= 20)) {
-                getLogger().info("§7服务端版本: §f" + numeric
-                        + " §8(兼容范围 §f1.20.x §8~ §f1.21.x§8)");
-                return true;
-            }
-        } catch (Exception ignored) {
+        String version = getServer().getBukkitVersion();
+        if (!ServerVersion.parse(version).atLeast(1, 8, 0)) {
+            getLogger().severe("§c无法识别或不支持的服务端版本 " + version);
+            return false;
         }
-
-        getLogger().severe("§7服务端版本 §f" + bukkitVersion
-                + " §c不受支持 §8- §f本插件最低要求 Paper 1.20.1（Java 17+）");
-        return false;
+        getLogger().info("§3[BaiReplay] §bMinecraft §f" + version + " §8· §bJava §f"
+                + System.getProperty("java.version"));
+        return true;
     }
 
     private boolean isProxyEnvironment() {
@@ -316,8 +305,10 @@ public final class BaiReplayPlugin extends JavaPlugin {
      */
     private boolean detectPacketEvents() {
         try {
-            var pe = getServer().getPluginManager().getPlugin("PacketEvents");
-            if (pe == null) {
+            org.bukkit.plugin.PluginManager manager = getServer().getPluginManager();
+            org.bukkit.plugin.Plugin pe = manager.getPlugin("packetevents");
+            if (pe == null) pe = manager.getPlugin("PacketEvents");
+            if (pe == null || !pe.isEnabled()) {
                 return false;
             }
             Class.forName("com.github.retrooper.packetevents.PacketEvents");
@@ -348,6 +339,7 @@ public final class BaiReplayPlugin extends JavaPlugin {
                     if (playbackIsolation != null) {
                         playbackIsolation.handleJoin(e.getPlayer());
                     }
+                    beginTransfer(e.getPlayer());
                 }, 1L);
             }
 
@@ -355,7 +347,7 @@ public final class BaiReplayPlugin extends JavaPlugin {
             public void onQuit(PlayerQuitEvent e) {
                 Player player = e.getPlayer();
 
-                if (playbackManager != null && playbackManager.isInReplay(player)) {
+                if (playbackManager != null) {
                     try {
                         playbackManager.stopSession(player);
                     } catch (Exception ignored) {}
@@ -401,20 +393,21 @@ public final class BaiReplayPlugin extends JavaPlugin {
             @EventHandler
             public void onJoin(PlayerJoinEvent e) {
                 Player player = e.getPlayer();
-                getServer().getScheduler().runTaskLater(BaiReplayPlugin.this, () -> {
-                    if (!player.isOnline() || replayRepository == null) return;
+                UUID uuid = player.getUniqueId();
+                String origin = config.serverId();
+                org.bukkit.scheduler.BukkitScheduler scheduler = getServer().getScheduler();
+                scheduler.runTaskLaterAsynchronously(BaiReplayPlugin.this, () -> {
                     try {
-                        ReturnLocation loc = replayRepository
-                                .consumeReturnLocation(player.getUniqueId());
+                        ReturnLocation loc = replayRepository.consumeReturnLocation(uuid, origin);
                         if (loc == null) return;
-
-                        World world = Bukkit.getWorld(loc.world());
-                        if (world == null) return;
-
-                        Location target = new Location(world,
-                                loc.x(), loc.y(), loc.z(),
-                                loc.yaw(), loc.pitch());
-                        player.teleport(target);
+                        scheduler.runTask(BaiReplayPlugin.this, () -> {
+                            if (!player.isOnline()) return;
+                            World world = Bukkit.getWorld(loc.world());
+                            if (world != null) {
+                                player.teleport(new Location(world, loc.x(), loc.y(), loc.z(),
+                                        loc.yaw(), loc.pitch()));
+                            }
+                        });
                     } catch (SQLException ex) {
                         getLogger().warning("§7恢复返回位置失败: §f" + ex.getMessage());
                     }
@@ -423,79 +416,31 @@ public final class BaiReplayPlugin extends JavaPlugin {
         }, this);
     }
 
-    /**
-     * 注册回放服的入站子通道。
-     *
-     * BungeeCord 的 Forward 会把消息投递到"子通道"上，
-     * 因此这里必须注册 SUB_CHANNEL（BaiReplay），而不是主通道 BungeeCord。
-     */
     private void registerIncomingChannel() {
-        try {
-            getServer().getMessenger().registerIncomingPluginChannel(
-                    this, SUB_CHANNEL,
-                    (channel, player, message) -> handleProxyMessage(player, message));
-            incomingChannelRegistered = true;
-        } catch (IllegalArgumentException e) {
-            getLogger().warning("§7跨服通道已注册: §f" + e.getMessage());
-            incomingChannelRegistered = true;
-        }
+        getServer().getMessenger().registerIncomingPluginChannel(this, ProxyRouter.CHANNEL,
+                (channel, carrier, message) -> {
+                    ReplayTransfer transfer = ReplayTransfer.decode(message);
+                    if (transfer == null || playbackManager == null) return;
+                    UUID target = transfer.viewer();
+                    pendingTransfers.put(target, transfer);
+                    // 目标服有人时，消息可能由另一名在线玩家的连接提前送达。
+                    getServer().getScheduler().runTaskLater(this,
+                            () -> pendingTransfers.remove(target, transfer), 600L);
+                    Player viewer = getServer().getPlayer(target);
+                    if (viewer != null) beginTransfer(viewer);
+                });
+        incomingChannelRegistered = true;
     }
 
-    private void handleProxyMessage(Player player, byte[] message) {
-        if (player == null || !player.isOnline()) return;
-        if (playbackManager == null) return;
-
-        byte[] payload = decodeForwardPayload(message);
-        if (payload == null) return;
-
-        String text = new String(payload, StandardCharsets.UTF_8);
-        String[] parts = text.split("\\|", -1);
-        if (parts.length < 3) return;
-
-        String action = parts[0];
-        String targetUuid = parts[1];
-
-        if (!"PLAY".equals(action)) return;
-        if (!player.getUniqueId().toString().equals(targetUuid)) return;
-
-        String roomId = parts[2].toLowerCase(Locale.ROOT).trim();
-        if (!ROOM_ID_PATTERN.matcher(roomId).matches()) {
-            getLogger().warning("§7收到非法房间号，已忽略: " + parts[2]);
-            return;
-        }
-
-        String returnServer = (parts.length > 3 && !parts[3].isEmpty()) ? parts[3] : null;
-
-        int startTick = 0;
-        if (parts.length > 4) {
-            try {
-                startTick = Math.max(0, Integer.parseInt(parts[4].trim()));
-            } catch (NumberFormatException ignored) {}
-        }
-
-        final int initialTick = startTick;
-
+    private void beginTransfer(Player viewer) {
+        if (!viewer.isOnline() || playbackManager == null) return;
+        ReplayTransfer transfer = pendingTransfers.remove(viewer.getUniqueId());
+        if (transfer == null) return;
         getServer().getScheduler().runTaskLater(this, () -> {
-            if (player.isOnline() && playbackManager != null) {
-                playbackManager.startPlayback(player, roomId, returnServer, initialTick);
+            if (viewer.isOnline() && playbackManager != null) {
+                playbackManager.startPlayback(viewer, transfer.roomId(), transfer.origin(), transfer.tick());
             }
         }, 40L);
-    }
-
-    /**
-     * Forward 的 payload 前面带 2 字节长度。
-     * 兼容个别代理/转发链不保留长度前缀的情况：长度对不上时按裸 payload 处理。
-     */
-    private static byte[] decodeForwardPayload(byte[] message) {
-        if (message == null || message.length < 2) return null;
-
-        int declared = ((message[0] & 0xFF) << 8) | (message[1] & 0xFF);
-        if (declared > 0 && declared == message.length - 2) {
-            byte[] payload = new byte[declared];
-            System.arraycopy(message, 2, payload, 0, declared);
-            return payload;
-        }
-        return message;
     }
 
     // =====================================================
@@ -521,6 +466,10 @@ public final class BaiReplayPlugin extends JavaPlugin {
         // 重新加载所有 4 个文件
         configManager.loadAll();
         this.config = PluginConfig.load(configManager);
+        if (cleanupTask != null) {
+            cleanupTask.stop();
+            cleanupTask.start(config.cleanupIntervalMinutes());
+        }
         getLogger().info("§7配置文件已重载");
     }
 

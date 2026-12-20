@@ -59,13 +59,13 @@ public final class PlaceholderHook extends PlaceholderExpansion {
         // 只有在线玩家才有房间信息
         Player online = player.getPlayer();
         if (online == null) {
-            return switch (params.toLowerCase()) {
-                case "roomid" -> "------";
-                case "status" -> "none";
-                case "players" -> "0";
-                case "gameid" -> "";
-                default -> null;
-            };
+            switch (params.toLowerCase()) {
+                case "roomid": return "------";
+                case "status": return "none";
+                case "players": return "0";
+                case "gameid": return "";
+                default: return null;
+            }
         }
 
         return resolve(online, params);
@@ -81,36 +81,36 @@ public final class PlaceholderHook extends PlaceholderExpansion {
     }
 
     private String resolve(Player player, String params) {
-        return switch (params.toLowerCase()) {
-            case "roomid" -> {
-                if (plugin.recordingManager() == null) yield "------";
+        switch (params.toLowerCase()) {
+            case "roomid": {
+                if (plugin.recordingManager() == null) return "------";
                 String roomId = plugin.recordingManager().getRoomId(player);
-                yield (roomId == null || roomId.isEmpty()) ? "------" : roomId;
+                return (roomId == null || roomId.isEmpty()) ? "------" : roomId;
             }
-            case "gameid" -> {
-                if (plugin.recordingManager() == null) yield "";
+            case "gameid": {
+                if (plugin.recordingManager() == null) return "";
                 String gameId = plugin.recordingManager().getGameId(player);
-                yield gameId == null ? "" : gameId;
+                return gameId == null ? "" : gameId;
             }
-            case "status" -> {
+            case "status": {
                 if (plugin.playbackManager() != null
                         && plugin.playbackManager().isInReplay(player)) {
-                    yield "replay";
+                    return "replay";
                 }
                 if (plugin.recordingManager() != null
                         && plugin.recordingManager().getGameId(player) != null) {
-                    yield "playing";
+                    return "playing";
                 }
-                yield "none";
+                return "none";
             }
-            case "players" -> {
-                if (plugin.recordingManager() == null) yield "0";
+            case "players": {
+                if (plugin.recordingManager() == null) return "0";
                 String gid = plugin.recordingManager().getGameId(player);
-                if (gid == null) yield "0";
-                var recorder = plugin.recordingManager().getRecorder(gid);
-                yield recorder == null ? "0" : String.valueOf(recorder.playerUuids().size());
+                if (gid == null) return "0";
+                com.xuebaixd.bairplay.recording.ReplayRecorder recorder = plugin.recordingManager().getRecorder(gid);
+                return recorder == null ? "0" : String.valueOf(recorder.playerUuids().size());
             }
-            default -> null;
-        };
+            default: return null;
+        }
     }
 }

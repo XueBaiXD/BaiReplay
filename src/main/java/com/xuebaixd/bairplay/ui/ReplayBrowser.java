@@ -41,7 +41,7 @@ public final class ReplayBrowser {
             List<ReplaySummary> slice = new ArrayList<>(all.subList(from, to));
 
             plugin.getServer().getScheduler().runTask(plugin, () -> {
-                if (!viewer.isOnline()) return;
+                if (!viewer.isOnline() || !net.bai.baireplay.ReplayAccess.requireView(viewer)) return;
                 try {
                     buildAndOpen(plugin, viewer, filterMapId, p, totalPages, slice);
                 } catch (Exception e) {
@@ -65,12 +65,13 @@ public final class ReplayBrowser {
 
         int slot = 0;
         for (ReplaySummary s : slice) {
-            Material icon = switch (s.mapId()) {
-                case "dust2" -> Material.SAND;
-                case "military" -> Material.IRON_BLOCK;
-                case "harbor" -> Material.PRISMARINE;
-                default -> Material.MAP;
-            };
+            Material icon;
+            switch (s.mapId()) {
+                case "dust2": icon = Material.SAND; break;
+                case "military": icon = Material.IRON_BLOCK; break;
+                case "harbor": icon = Material.PRISMARINE; break;
+                default: icon = Material.MAP; break;
+            }
 
             List<String> lore = new ArrayList<>();
             lore.add("§7房间号: §f" + s.roomId());
@@ -87,18 +88,18 @@ public final class ReplayBrowser {
         for (int i = 45; i < 54; i++) inv.setItem(i, GuiItems.filler());
 
         if (page > 1) {
-            inv.setItem(45, GuiItems.make(Material.ARROW, "§f上一页", List.of()));
+            inv.setItem(45, GuiItems.make(Material.ARROW, "§f上一页", java.util.Collections.emptyList()));
         }
         if (page < totalPages) {
-            inv.setItem(53, GuiItems.make(Material.ARROW, "§f下一页", List.of()));
+            inv.setItem(53, GuiItems.make(Material.ARROW, "§f下一页", java.util.Collections.emptyList()));
         }
         inv.setItem(49, GuiItems.make(Material.BOOK, "§f筛选",
-                List.of("§7当前: §f" + mapName(plugin, filterMapId),
+                java.util.Arrays.asList("§7当前: §f" + mapName(plugin, filterMapId),
                         "§e点击切换到下一张地图")));
         inv.setItem(47, GuiItems.make(Material.NETHER_STAR, "§6高光集锦",
-                List.of("§7玩家提交并通过审核的高光",
+                java.util.Arrays.asList("§7玩家提交并通过审核的高光",
                         "§e点击打开")));
-        inv.setItem(48, GuiItems.make(Material.BARRIER, "§c关闭", List.of()));
+        inv.setItem(48, GuiItems.make(Material.BARRIER, "§c关闭", java.util.Collections.emptyList()));
 
         viewer.openInventory(inv);
     }

@@ -1,16 +1,16 @@
 name: BaiReplay
 version: ${project.version}
-main: com.xuebaixd.bairplay.BaiReplayPlugin
-api-version: '1.20'
+main: net.bai.baireplay.BaiReplay
+api-version: '1.13'
 author: XueBaiXD
-description: 仿 Hypixel Replay 的回放系统
-website: https://github.com/XueBaiXD
+description: 跨版本对局录制、回放、视角切换与高光跳转
+website: https://github.com/XueBaiXD/BaiReplay
 
 # 世界加载完成后再启用，避免回放世界/传送相关操作在启动期踩空
 load: POSTWORLD
 
 softdepend:
-  - PacketEvents
+  - packetevents
   - PlaceholderAPI
   - SkinsRestorer
 

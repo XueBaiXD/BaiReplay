@@ -145,6 +145,9 @@ public final class ReplaySerializer {
         out.writeInt(recorder.currentTick());
         out.flush();
 
+        if (baos.size() > RecordingConstants.MAX_UNCOMPRESSED_BYTES) {
+            throw new IOException("回放数据超过格式大小上限，请调低 max-samples 或缩短录制时间");
+        }
         byte[] raw = baos.toByteArray();
         byte[] compressed = LZ4Util.compress(raw);
 
@@ -171,7 +174,7 @@ public final class ReplaySerializer {
         }
         // 截断到安全的字符边界
         int len = MAX_UTF_BYTES;
-        while (len > 0 && (bytes[len - 1] & 0xC0) == 0x80) {
+        while (len > 0 && (bytes[len] & 0xC0) == 0x80) {
             len--;
         }
         out.writeUTF(new String(bytes, 0, len, StandardCharsets.UTF_8));

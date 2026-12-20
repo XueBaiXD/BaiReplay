@@ -119,5 +119,30 @@ public final class PlayerTimeline {
     public String name() { return name; }
     public List<Sample> samples() { return samples; }
 
-    public record Sample(int tick, PlayerState state) {}
+    public static final class Sample {
+        private final int tick;
+        private final PlayerState state;
+
+        public Sample(int tick, PlayerState state) {
+            this.tick = tick;
+            this.state = state;
+        }
+
+        public int tick() { return tick; }
+        public PlayerState state() { return state; }
+
+        @Override
+        public boolean equals(Object obj) {
+            if (obj == this) return true;
+            if (!(obj instanceof Sample)) return false;
+            Sample other = (Sample) obj;
+            return tick == other.tick
+                    && java.util.Objects.equals(state, other.state);
+        }
+
+        @Override
+        public int hashCode() {
+            return java.util.Objects.hash(tick, state);
+        }
+    }
 }

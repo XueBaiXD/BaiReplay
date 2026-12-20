@@ -2,6 +2,7 @@ package com.xuebaixd.bairplay.integration;
 
 import com.xuebaixd.bairplay.BaiReplayPlugin;
 import com.xuebaixd.bairplay.playback.ReplaySession;
+import net.bai.baireplay.ReplayAccess;
 import org.bukkit.entity.Player;
 
 /**
@@ -18,8 +19,9 @@ public final class HighlightService {
     }
 
     public void submit(Player player, ReplaySession session, String note) {
-        if (player == null || session == null) return;
+        if (player == null || session == null || !ReplayAccess.requireHighlight(player)) return;
 
+        final java.util.UUID playerId = player.getUniqueId();
         final String roomId = session.data().roomId();
         final int tick = session.getCursorTick();
         final String playerName = player.getName();
@@ -31,7 +33,7 @@ public final class HighlightService {
         plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
             try {
                 plugin.repository().saveHighlight(
-                        roomId, player.getUniqueId(), playerName, tick, safeNote);
+                        roomId, playerId, playerName, tick, safeNote);
 
                 plugin.getServer().getScheduler().runTask(plugin, () -> {
                     if (player.isOnline()) {

@@ -15,6 +15,23 @@ public final class RecordingConstants {
 
     public static final int MAGIC = 0x42414952;
 
+    /** 录制与解析共用格式上限，不能写出本版本无法读取的流。 */
+    public static final int MAX_UNCOMPRESSED_BYTES = 512 * 1024 * 1024;
+    public static final int MAX_PLAYERS = 512;
+    public static final int MAX_SKINS = 512;
+    public static final int MAX_STATES = 2_000_000;
+    public static final int MAX_BLOCKS = 5_000_000;
+    public static final int MAX_EVENTS = 100_000;
+    public static final int MAX_ACTIONS = 5_000_000;
+    public static final int MAX_CHATS = 200_000;
+    public static final int MAX_ENTITY_SPAWNS = 4096;
+    public static final int MAX_ENTITY_MOTIONS = 2_000_000;
+    public static final int MAX_ENTITY_DESPAWNS = 4096;
+
+    public static int sampleLimit(int configured) {
+        return configured <= 0 ? MAX_STATES : Math.min(configured, MAX_STATES);
+    }
+
     public static final int IDLE_SAMPLE_INTERVAL = 20;
 
     public static final int MIN_SAMPLE_INTERVAL = 2;

@@ -12,10 +12,31 @@ import java.util.List;
  *   第一个命中的 tier 决定保留分钟数；
  *   如果全部未命中，使用 fallbackMinutes。
  */
-public record RetentionConfig(
-        List<RetentionTier> tiers,
-        long fallbackMinutes
-) {
+public final class RetentionConfig {
+    private final List<RetentionTier> tiers;
+    private final long fallbackMinutes;
+
+    public RetentionConfig(List<RetentionTier> tiers, long fallbackMinutes) {
+        this.tiers = tiers;
+        this.fallbackMinutes = fallbackMinutes;
+    }
+
+    public List<RetentionTier> tiers() { return tiers; }
+    public long fallbackMinutes() { return fallbackMinutes; }
+
+    @Override
+    public boolean equals(Object obj) {
+        if (obj == this) return true;
+        if (!(obj instanceof RetentionConfig)) return false;
+        RetentionConfig other = (RetentionConfig) obj;
+        return java.util.Objects.equals(tiers, other.tiers)
+                && fallbackMinutes == other.fallbackMinutes;
+    }
+
+    @Override
+    public int hashCode() {
+        return java.util.Objects.hash(tiers, fallbackMinutes);
+    }
 
     /**
      * 解析某个玩家的保留分钟数。
@@ -37,12 +58,12 @@ public record RetentionConfig(
      * 只要有一个玩家命中永久保留，结果就是永久。
      */
     public long resolveFor(Iterable<Player> players) {
-        long max = fallbackMinutes;
+        long max = -1;
         for (Player p : players) {
             long m = resolve(p);
             if (m < 0) return -1;
             if (m > max) max = m;
         }
-        return max;
+        return max < 0 ? fallbackMinutes : max;
     }
 }

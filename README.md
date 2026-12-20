@@ -1,12 +1,12 @@
 # BaiReplay
 
-仿 Hypixel 的服务端回放系统。
+BaiReplay 2.0.0 是开源的 Spigot / Paper 服务端回放插件。玩家可以凭房间号观看对局、切换视角和跳转到高光片段，无需安装客户端模组。
 
-玩家不需要装任何客户端模组，直接在服务端录制、上传、观看回放。支持跨服部署，一个插件搞定录制、存储、播放三件事。
-
+- [下载 2.0.0](https://github.com/XueBaiXD/BaiReplay/releases/tag/v2.0.0) · [对应源码 ZIP](https://github.com/XueBaiXD/BaiReplay/archive/refs/tags/v2.0.0.zip)
+- BaiReplay 自有源码按 [MIT 许可证](LICENSE) 发布，第三方依赖沿用各自的许可证。
 - 作者：XueBaiXD
-- 平台：Paper **1.20.1 ~ 1.21.x**（按 1.20.1 API + Java 17 编译，向上兼容）
-- 依赖：PacketEvents 2.7+、MySQL 8、PlaceholderAPI（可选）、SkinsRestorer（可选）
+- 平台：Spigot / Paper，目标覆盖 Minecraft **1.8–26.x**。JAR 使用 Java 8 字节码，服务端所需 Java 版本见[兼容性](#兼容性)。
+- 依赖：PacketEvents 2.15.1、MySQL 8、PlaceholderAPI（可选）、SkinsRestorer（可选）
 
 ---
 
@@ -14,6 +14,7 @@
 
 - [功能](#功能)
 - [部署架构](#部署架构)
+- [从源码构建](#从源码构建)
 - [安装](#安装)
 - [配置](#配置)
 - [命令](#命令)
@@ -29,10 +30,10 @@
 
 ## 功能
 
-- **自动录制**：游戏开始时自动录制，结束时异步写入数据库，全程不阻塞主线程
+- **对局录制**：由游戏插件调用 API 或管理员执行命令开始和停止录制，结束后异步写入数据库
 - **免模组回放**：观看者只需要 `/replay <房间号>`，不需要装任何客户端模组
 - **伪造玩家 NPC**：所有录制的玩家用临时 UUID + 原皮肤重生，不会触发权限组、TAB 头衔、聊天前缀等
-- **完整动作还原**：挥手、受击闪红、死亡倒地、潜行、疾跑、主副手与护甲四件套全部按时间轴还原
+- **完整动作还原**：挥手、受击闪红、死亡倒地、潜行、疾跑、装备和护甲按时间轴还原，1.8 仅显示主手
 - **聊天回放**：游戏内聊天按原时间点重新播放，可在设置里开关
 - **第一人称视角**：选中任意玩家右键即可进入他的第一人称视角，再点一次退出
 - **方块变化还原**：方块的破坏和放置通过数据包还原，不修改真实世界，多个回放可以同时看同一张地图
@@ -52,7 +53,7 @@
 
 ## 部署架构
 
-有三种运行模式，通过 `config.yml` 的 `server.mode` 切换：
+有四种运行模式，通过 `config.yml` 的 `server.mode` 切换：
 
 | 模式 | 部署位置 | 干什么的 |
 |---|---|---|
@@ -75,12 +76,23 @@
 
 ---
 
+## 从源码构建
+
+在项目根目录使用 JDK 17 和 Maven 3.9 执行以下命令。构建会编译源码、运行离线单元测试并打包运行所需的依赖。
+
+```sh
+mvn -B -ntp verify
+```
+
+发布文件为 `target/BaiReplay-2.0.0.jar`，保留原始类名和方法名。`original-` 开头的文件是构建中间产物。GitHub Actions 对推送和拉取请求执行相同的构建，在 Java 8、17、21、25 上运行测试，并核对插件版本、入口、API 类、许可证和全部 class 文件的字节码版本。
+
+主类为 `net.bai.baireplay.BaiReplay`，原 `com.xuebaixd.bairplay.BaiReplayPlugin` 类型及已有 API、权限节点、数据库表名和回放二进制格式均保留。
+
 ## 安装
 
 ### 1. 环境要求
 
-- Paper 1.20.1 ~ 1.21.x（低版本按 1.20.1 API 编译，见下方兼容性说明）
-- Java 17+（Paper 1.21 本身要求 Java 21）
+- Spigot / Paper，目标版本 1.8–26.x。使用服务端要求的 Java 版本。Paper 26.1 及以上需 Java 25。
 - MySQL 8 或 MariaDB 10.6+
 - BungeeCord 或 Waterfall（跨服部署时）
 
@@ -96,17 +108,17 @@ CREATE DATABASE bairplay CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 ### 3. 安装依赖
 
-每个服务端都要装：
+按服务端角色配置依赖。
 
-- **PacketEvents 2.7+**（必须，回放核心）
+- **PacketEvents 2.15.1** 用于本地播放，`REPLAY` 和 `BOTH` 模式必需。选择与服务端协议匹配的版本。
 - **PlaceholderAPI 2.11+**（可选，想用变量就装）
 - **SkinsRestorer**（可选，想要回放里的玩家皮肤和披风）
-    - 如果用的是 BungeeCord 架构，BC 端和每个后端 Paper 都要装一份
+    - 如果用的是 BungeeCord 架构，BC 端和每个后端 Spigot / Paper 都要装一份
     - 只在 BC 装的话拿不到完整签名，皮肤会退化显示
 
 ### 4. 放插件
 
-把 `BaiReplay-1.0.0-xxxxxx.jar` 丢进服务端的 `plugins/` 目录。
+将 `BaiReplay-2.0.0.jar` 放入 `plugins/`。升级时先备份配置与数据库，停服后移走旧版 JAR，保留 `plugins/BaiReplay/`。跨服部署请同时升级大厅和回放服。
 
 ### 5. 回放服放地图
 
@@ -121,121 +133,95 @@ replay-server/
 ├── world_military/
 │   └── ...
 └── plugins/
-    └── BaiReplay-1.0.0-xxxxxx.jar
+    └── BaiReplay-2.0.0.jar
 ```
 
-然后在 `config.yml` 里登记：
+在 `replay.yml` 根节点登记地图。录制端和回放端的地图 ID、版本需要一致，世界目录应包含 `level.dat`。
 
 ```yaml
-replay:
-  server-name: "replay-1"    # 回放服在 BungeeCord 里的名字
-  maps:
-    dust2:
-      world: "world_dust2"
-      version: 1
-      display-name: "Dust II"   # GUI 显示名，留空则显示地图 ID
-    military:
-      world: "world_military"
-      version: 1
-      display-name: "Military Base"
+server-name: "replay-1"
+maps:
+  dust2:
+    world: "world_dust2"
+    version: 1
+    display-name: "Dust II"
+  military:
+    world: "world_military"
+    version: 1
+    display-name: "Military Base"
 ```
 
-`version` 是地图版本号，地图改版后 +1，旧回放会标记为不兼容。
+地图改版时递增 `version`。观看旧版回放会收到画面可能错位的提示，仍可继续播放。
 `display-name` 只影响界面显示（回放列表、`/replay info`、版本警告），不影响录制数据。
 
 ---
 
 ## 配置
 
-完整配置见 `config.yml`，下面挑几个重点讲。
+首次启动后，请在 `plugins/BaiReplay/` 中编辑以下四个文件。每个示例均从文件根节点开始。`/replay reload` 可以重读参数和更新清理间隔。变更运行模式、连接池、代理或已加载的世界后，请重启服务端。
 
-### 服务端
+### config.yml
 
 ```yaml
 server:
-  mode: REPLAY          # 运行模式
-  id: "replay-1"        # 本服实例 ID，跨服时用来定位
-```
-
-### 数据库
-
-```yaml
-storage:
-  database:
-    jdbc-url: "jdbc:mysql://127.0.0.1:3306/bairplay?useSSL=false&characterEncoding=utf8&serverTimezone=Asia/Shanghai"
-    username: "root"
-    password: "your_password"
-    pool-size: 5          # 连接池大小，录制端 3~5 够用
-    chunk-size-kb: 1024   # 分块大小，1MB 兼容 MySQL 默认包限制
-```
-
-### 保留时间（按权限）
-
-用 LuckPerms 的权限节点决定回放存多久。列表从上到下匹配，第一个命中的生效：
-
-```yaml
-storage:
-  retention:
-    tiers:
-      - permission: "bairplay.retention.forever"
-        minutes: -1        # 永久
-      - permission: "bairplay.retention.staff"
-        minutes: 10080     # 7 天
-      - permission: "bairplay.retention.vip"
-        minutes: 1440      # 1 天
-      - permission: "bairplay.retention.default"
-        minutes: 30        # 30 分钟
-    fallback-minutes: 30   # 都没匹配到时的兜底
-```
-
-游戏里给权限：
-
-```text
-/lp group vip permission set bairplay.retention.vip true
-/lp user XueBaiXD permission set bairplay.retention.forever true
-```
-
-一局有多个玩家时，取保留时间最长的那个。5 个普通玩家 + 1 个 VIP，结果按 VIP 的算。
-
-### 录制
-
-```yaml
-recording:
-  buffer-size-mb: 64              # 内存缓冲区大小
-  flush-interval-seconds: 10      # 刷盘间隔
-  auto-stop-empty-seconds: 60     # 参局玩家全部离线多久自动停录，0 = 关闭
-  max-duration-minutes: 180       # 单局最长录制分钟数，0 = 不限制
-  max-samples: 2000000            # 状态样本上限，防超长局打爆内存，0 = 不限制
-  record-entities: true           # 录制怪物 / 弹射物 / TNT
-  packet-blacklist:
-    - KEEP_ALIVE                  # 不录心跳包
-    - PING                        # 不录延迟检测包
-```
-
-### 回放
-
-```yaml
+  mode: REPLAY
+  id: "replay-1"
 gui:
-  title-prefix: "§8BaiReplay §7» "
+  title-prefix: "§3BaiReplay §8» "
   heads:
-    # 前进/后退按钮的头颅贴图（base64 的 textures 值），留空 = 普通头颅
     rewind: ""
     forward: ""
-
-replay:
-  server-name: "replay-1"          # 回放服在代理里的名字
-  default-speed: 1.0               # 默认播放速度
-  fast-forward-interval: 10        # 快进/后退间隔（秒）
-  show-entities: true              # 是否显示怪物 / 弹射物 / TNT
 ```
 
-### 清理
+跨服时将每个 `server.id` 设为代理中的实际子服名称，并启用 BungeeCord 转发。所有子服共用一个数据库。玩家需要在大厅与回放服获得 `bairplay.use` 权限。
+
+### database.yml
 
 ```yaml
-storage:
-  cleanup:
-    interval-minutes: 5            # 每 5 分钟扫描一次过期回放
+database:
+  jdbc-url: "jdbc:mysql://127.0.0.1:3306/bairplay?characterEncoding=utf8&serverTimezone=Asia/Shanghai"
+  username: "bairplay"
+  password: "your_password"
+  pool-size: 5
+  chunk-size-kb: 1024
+retention:
+  tiers:
+    - permission: "bairplay.retention.forever"
+      minutes: -1
+    - permission: "bairplay.retention.staff"
+      minutes: 10080
+    - permission: "bairplay.retention.vip"
+      minutes: 1440
+    - permission: "bairplay.retention.default"
+      minutes: 30
+  fallback-minutes: 30
+cleanup:
+  interval-minutes: 5
 ```
+
+把示例账号和密码换成本机数据库凭据。每位在线参局者从上到下匹配第一条权限，未匹配时使用兜底时长。整局取最长时长，`-1` 代表永久保留。录制可能包含玩家聊天，建议按需限制观看权限与存储时长。
+
+### recording.yml
+
+```yaml
+auto-stop-empty-seconds: 60
+max-duration-minutes: 180
+max-samples: 2000000
+record-entities: true
+```
+
+空局和时长限制设为 `0` 可关闭。`max-samples` 设为 `0` 或超过 200 万时仍受回放格式上限约束。达到采样或事件数量上限会自动停录并保存已录内容。正常停服最多等待 30 秒写入，数据库故障、超时或进程崩溃仍可能丢失尚未入库的录制。长局应根据内存调低采样和时长上限，原始回放体积上限为 512 MiB。`buffer-size-mb`、`flush-interval-seconds` 和 `packet-blacklist` 目前是预留配置。
+
+### replay.yml
+
+```yaml
+server-name: "replay-1"
+default-speed: 1.0
+fast-forward-interval: 10
+show-entities: true
+```
+
+同一文件中保留安装步骤里的 `maps` 配置。`server-name` 指向代理中的目标回放服。
 
 ---
 
@@ -277,7 +263,7 @@ storage:
 | `bairplay.retention.staff` | - | 管理组保留策略（自定） |
 | `bairplay.retention.forever` | - | 永久保留（自定） |
 
-保留权限的具体名字不固定，你在 `config.yml` 里爱写啥写啥，只要 LuckPerms 里加对应的就行。
+自定义保留权限时，同步修改 `database.yml` 中的 `retention.tiers` 和权限插件配置。
 
 ---
 
@@ -285,35 +271,22 @@ storage:
 
 ### 录制方
 
-游戏开始时让游戏模式插件调用 API 开启录制：
+管理员可以先用以下命令录制一场短局。将 `game001` 换成唯一的对局 ID，`dust2` 换成已登记的地图，`Alex` 换成在线玩家。
+
+```text
+/replay start game001 dust2 Alex
+/replay list
+/replay stoprec game001
+```
+
+等待保存成功的提示后，使用返回的房间号观看。自动录制时由游戏插件在开局、关键事件和结束时分别调用 API。
 
 ```java
-BaiReplayPlugin bai = BaiReplayPlugin.getInstance();
-if (bai != null && bai.getApi() != null) {
 String gameId = UUID.randomUUID().toString().replace("-", "");
-Collection<UUID> players = game.getPlayers().stream()
-        .map(Player::getUniqueId)
-        .toList();
-
-String roomId = bai.getApi().startRecording(gameId, "dust2", players);
-// roomId 是 6 位房间号，可以用计分板显示
-}
-```
-
-游戏结束时停止：
-
-```java
-bai.getApi().stopRecording(gameId);
-```
-
-如果游戏里有关键事件（击杀、撤离、开箱），记录书签：
-
-```java
-bai.getApi().recordEvent(gameId, killer.getUniqueId(),
-GameEventType.PLAYER_KILL, "击杀 " + victim.getName());
-
-        bai.getApi().recordEvent(gameId, player.getUniqueId(),
-GameEventType.EXTRACT, "撤离点 A");
+String roomId = api.startRecording(gameId, "dust2", playerUuids);
+api.recordEvent(gameId, killer.getUniqueId(), GameEventType.PLAYER_KILL, "击杀 " + victim.getName());
+api.recordEvent(gameId, player.getUniqueId(), GameEventType.CUSTOM, "撤离点 A");
+api.stopRecording(gameId);
 ```
 
 ### 观看方
@@ -322,7 +295,7 @@ GameEventType.EXTRACT, "撤离点 A");
 
 进入回放后会自动：
 
-- 切旁观模式
+- 切换到可飞行的冒险模式
 - 快捷栏给 7 个控制物品
 - 显示进度条
 
@@ -383,7 +356,7 @@ BaiReplay 提供了公开 API，任何插件都可以调用。
 <dependency>
     <groupId>com.xuebaixd</groupId>
     <artifactId>BaiReplay</artifactId>
-    <version>1.0.0</version>
+    <version>2.0.0</version>
     <scope>provided</scope>
 </dependency>
 ```
@@ -395,23 +368,23 @@ softdepend:
   - BaiReplay
 ```
 
-用 `softdepend` 而不是 `depend`，这样 BaiReplay 没装的时候你的插件也能正常启动，只是没有回放功能。
+可选对接时先检查插件是否启用，再加载依赖 BaiReplay API 的对接类。必须使用回放功能的插件可声明 `depend`。
 
 ### 2. 获取 API 实例
 
 ```java
 import com.xuebaixd.bairplay.BaiReplayPlugin;
 import com.xuebaixd.bairplay.api.BaiReplayAPI;
+import com.xuebaixd.bairplay.recording.GameEventType;
 
+// 在插件启用后，于主线程调用
 BaiReplayPlugin bai = BaiReplayPlugin.getInstance();
 if (bai == null || bai.getApi() == null) {
-getLogger().warning("BaiReplay 未安装，回放功能已禁用");
+    getLogger().warning("BaiReplay 尚未就绪");
     return;
-            }
+}
 BaiReplayAPI api = bai.getApi();
 ```
-
-建议懒加载，在用到的时候再取，避免插件加载顺序问题。
 
 ### 3. API 方法列表
 
@@ -421,8 +394,8 @@ BaiReplayAPI api = bai.getApi();
 
 参数：
 
-- `gameId`：全局唯一 ID，建议用 `UUID.randomUUID().toString().replace("-", "")`
-- `mapId`：地图 ID，必须在 `config.yml` 的 `replay.maps` 里登记过
+- `gameId`：全局唯一 ID，长度 1 至 32 个字符，建议用 `UUID.randomUUID().toString().replace("-", "")`
+- `mapId`：地图 ID，必须在 `replay.yml` 的 `maps` 里登记过
 - `players`：参与玩家的 UUID 集合
 
 ```java
@@ -431,7 +404,7 @@ String roomId = api.startRecording(gameId, "dust2", playerUuids);
 
 #### `stopRecording(String gameId)`
 
-停止录制，异步序列化并入库。返回是否成功。
+返回 `true` 表示已停止录制并提交异步保存任务。入库结果请查看保存提示或服务端日志。
 
 ```java
 api.stopRecording(gameId);
@@ -520,7 +493,7 @@ lines:
 
 ## 数据库
 
-插件会自动创建三张表：
+插件会自动创建四张表：
 
 ### `bairplay_replay`
 
@@ -560,11 +533,11 @@ lines:
 
 **Q: 回放里看不到玩家？**
 
-A: 检查 PacketEvents 版本是不是 2.7+，控制台有没有 `[回放] 已生成 N 个 NPC` 的日志。N 是 0 说明录制数据里就没玩家。
+A: 检查 PacketEvents 版本是否与服务端匹配（本版按 2.15.1 编译），控制台有没有 `[回放] 已生成 N 个 NPC` 的日志。N 是 0 说明录制数据里就没玩家。
 
 **Q: 回放里玩家皮肤是 2D 的，没披风？**
 
-A: SkinsRestorer 只在 BC 端装了。要在 **每个后端 Paper 服务端** 也装一份 SkinsRestorer，进入桥接模式，这样后端插件才能拿到完整皮肤签名。
+A: SkinsRestorer 只在 BC 端装了。要在 **每个后端 Spigot / Paper 服务端** 也装一份 SkinsRestorer，进入桥接模式，这样后端插件才能拿到完整皮肤签名。
 
 **Q: 录制数据存哪？**
 
@@ -580,20 +553,15 @@ A: `bairplay.use` 就够了。玩家进回放服后会自动切模式、发物�
 
 **Q: 怎么修改回放保留时间？**
 
-A: 改 `config.yml` 的 `storage.retention.tiers`，或者直接在 LuckPerms 里调整玩家的权限组。
+A: 修改 `database.yml` 的 `retention.tiers`，或调整玩家的权限组。已开始录制的对局沿用开局时的保留策略。
 
-**Q: 提示"回放格式版本不匹配"？**
+**Q: 提示回放格式版本不匹配时怎么处理？**
 
-A: 插件更新导致格式版本升级了，旧回放不兼容。清空数据库重新录制：
-
-```sql
-DELETE FROM bairplay_replay_chunk;
-DELETE FROM bairplay_replay;
-```
+A: 当前写入 v6，读取支持 v1 至 v6。请保留原始数据，检查录制端与回放端版本。若录制版本较新，请升级回放端再观看。
 
 **Q: 回放服的地图改版了，旧回放还能看吗？**
 
-A: 能看，但可能错位。建议改版时把 `map_version` +1，旧回放会被标记为不兼容。
+A: 可以。地图发生变化时，旧回放中的方块和位置可能错位。建议保留对应版本的地图备份。
 
 **Q: 玩家在回放里能破坏方块吗？**
 
@@ -615,24 +583,33 @@ A: 不会。进入回放前会保存玩家的物品栏、经验值、原位置�
 
 ## 兼容性
 
-- **Paper 1.20.1 ~ 1.21.x**
-  - 编译目标是 **Paper 1.20.1 API + Java 17**，class 文件为 Java 17，可运行在 Java 17 / 21 的服务端
-  - 启动时会打印检测到的服务端版本；低于 1.20 会直接拒绝启用，避免"半残"
-  - 所有网络包都走 PacketEvents，插件内部不使用任何 NMS 反射，因此服务端小版本升级不需要重新编译
-- **Java 17 / 21**
-- **MySQL 8 / MariaDB 10.6+**
-- **BungeeCord / Waterfall** 跨服
-- **LuckPerms** 权限组
-- **PacketEvents**：版本必须能支持你的服务端协议
-  - 1.20.x / 1.21.1 → **PacketEvents 2.7.0+**
-  - 1.21.2 及以上 → 需要更新版本的 PacketEvents（插件编译时用的是 2.7 的 API，PE 保持向后兼容即可）
-  - 启动日志会打印实际加载的 PacketEvents 版本
-- **PlaceholderAPI 2.11+**（可选）
-- **SkinsRestorer**（可选，BC 端 + 每个后端都要装）
+同一个 JAR 以 Spigot 1.8.8 API 为编译基线，编译目标为 Java 8（class 52）。BaiReplay 可随旧服使用 Java 8，也可在 Java 17、21 和 25 上使用。服务器本身、PacketEvents 和可选插件有各自的 Java 要求。
+
+| 服务端版本 | 部署时需要注意 |
+|---|---|
+| 1.8–1.12.2 | 选择支持该核心的 JVM。旧服使用传统材质名和方块数据值，1.8 不发送副手。 |
+| 1.13–1.16.5 | 支持 BlockData，1.16 起合并发送装备包。 |
+| 1.17–1.20.4 | 依据核心版本选择 JVM。1.19、1.19.3、1.20.2 分别切换生物生成、玩家列表和玩家生成包。 |
+| 1.20.5–1.21.11 | 使用 Java 21。1.21.9 起调整皮肤层元数据索引。 |
+| 26.x | Paper 26.1 起要求 Java 25。Java 8–21 无法启动这些核心。使用支持对应协议的 PacketEvents。 |
+
+- [Paper 运行环境说明](https://docs.papermc.io/paper/getting-started/)和 [PacketEvents 2.15.1 发布说明](https://github.com/retrooper/packetevents/releases/tag/v2.15.1)可用于核对版本。后续新增的协议版本需要重新验证。
+- 回放使用 PacketEvents 按服务端原生协议发包。跨版本 Bukkit 方法按需反射，只有旧版缺少 ActionBar 接口时才尝试 NMS 反射。缺少头颅贴图接口时显示普通头颅，缺少吸收值接口时记录为零。
+- 建议录制服、回放服使用相同的游戏版本和地图副本。保留 v6 存储格式和旧数据读取逻辑，不同版本独有的方块、装备、实体和地图无法保证互相还原。
+- 本次通过离线单元测试和静态 API 对照检查。没有运行游戏客户端或服务端，尚未逐版本实测登录、录制、回放、数据库和跨服链路。
 
 ---
 
 ## 版本历史
+
+### 2.0.0
+
+- 将编译基线降至 Java 8，按版本适配 Bukkit 和 PacketEvents，覆盖旧版装备、实体生成、皮肤、方块与回放保护。
+- 按 MIT 许可证公开 BaiReplay 自有源码，移除混淆和文件名随机后缀。
+- 修复观看及高光权限、大厅列表、PacketEvents 识别和 BungeeCord 高光跳转。
+- 统一录制与回放的数量上限，校验分块长度和摘要，避免缓存继续接受已删除或过期回放的新请求。
+- 停服时尝试保存活跃录制，修正保留时长计算，并保护已加载世界的自动保存和游戏规则。
+- 保留原 API 和回放格式，补充配置、升级步骤和回归测试。
 
 ### 1.0.1
 

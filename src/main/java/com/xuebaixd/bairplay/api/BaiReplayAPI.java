@@ -19,7 +19,7 @@ public interface BaiReplayAPI {
      * 开始录制一局游戏。
      *
      * @param gameId  全局唯一 ID（建议 UUID 去连字符）
-     * @param mapId   地图 ID，必须已在 config.yml 中登记
+     * @param mapId   地图 ID，必须已在 replay.yml 中登记
      * @param players 参局玩家 UUID 集合
      * @return 分配到的 6 位房间号
      */

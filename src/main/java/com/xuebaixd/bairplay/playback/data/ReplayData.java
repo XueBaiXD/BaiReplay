@@ -85,5 +85,30 @@ public final class ReplayData {
     public List<EntityMotion> entityMotions() { return entityMotions; }
     public List<EntityDespawn> entityDespawns() { return entityDespawns; }
 
-    public record TimedBlockChange(int tick, BlockChange change) {}
+    public static final class TimedBlockChange {
+        private final int tick;
+        private final BlockChange change;
+
+        public TimedBlockChange(int tick, BlockChange change) {
+            this.tick = tick;
+            this.change = change;
+        }
+
+        public int tick() { return tick; }
+        public BlockChange change() { return change; }
+
+        @Override
+        public boolean equals(Object obj) {
+            if (obj == this) return true;
+            if (!(obj instanceof TimedBlockChange)) return false;
+            TimedBlockChange other = (TimedBlockChange) obj;
+            return tick == other.tick
+                    && java.util.Objects.equals(change, other.change);
+        }
+
+        @Override
+        public int hashCode() {
+            return java.util.Objects.hash(tick, change);
+        }
+    }
 }

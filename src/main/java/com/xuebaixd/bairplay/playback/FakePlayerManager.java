@@ -3,6 +3,7 @@ package com.xuebaixd.bairplay.playback;
 import com.github.retrooper.packetevents.PacketEvents;
 import com.github.retrooper.packetevents.protocol.entity.data.EntityData;
 import com.github.retrooper.packetevents.protocol.entity.data.EntityDataTypes;
+import com.github.retrooper.packetevents.protocol.entity.pose.EntityPose;
 import com.github.retrooper.packetevents.protocol.entity.type.EntityTypes;
 import com.github.retrooper.packetevents.protocol.item.ItemStack;
 import com.github.retrooper.packetevents.protocol.item.type.ItemTypes;
@@ -10,6 +11,7 @@ import com.github.retrooper.packetevents.protocol.player.*;
 import com.github.retrooper.packetevents.util.Vector3d;
 import com.github.retrooper.packetevents.wrapper.play.server.*;
 import com.xuebaixd.bairplay.BaiReplayPlugin;
+import static net.bai.baireplay.BukkitCompat.VERSION;
 import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
 
@@ -20,23 +22,16 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * 基于 PacketEvents 的伪造玩家管理器。
  *
- * 发包顺序铁律：
- *   1. 先 PlayerInfoUpdate（带皮肤），否则客户端不认这个 UUID
- *   2. SpawnEntity 与 EntityMetadata 不能在同一 tick
- *   3. 皮肤层元数据必须是 BYTE 类型，强转 (byte) 0x7F
+ * 先发送玩家档案，再按服务端原生协议生成实体，最后应用皮肤层。
  */
 public final class FakePlayerManager {
 
     private static final String TAB_PREFIX = "§7[§8SPEC§7] §f";
 
-    /** 1.21.1 玩家实体的皮肤层元数据索引 */
-    private static final int SKIN_LAYERS_INDEX = 17;
-
-    /** 1.21.1 实体基础属性索引（0 = 实体状态位） */
     private static final int ENTITY_FLAGS_INDEX = 0;
 
     private static final byte FLAG_SNEAKING = 0x02;
-    private static final byte FLAG_SPRINTING = 0x04;
+    private static final byte FLAG_SPRINTING = 0x08;
 
     /** 位置/朝向变化的判定阈值，小于阈值视为没动，不发包 */
     private static final double POS_EPSILON = 1.0E-4;
@@ -81,8 +76,8 @@ public final class FakePlayerManager {
             return;
         }
 
-        // ===== 阶段 1：PlayerInfoUpdate =====
         List<WrapperPlayServerPlayerInfoUpdate.PlayerInfo> infos = new ArrayList<>(players.size());
+        List<WrapperPlayServerPlayerInfo.PlayerData> legacy = new ArrayList<>(players.size());
         for (Map.Entry<UUID, String> e : players.entrySet()) {
             UUID playbackUuid = e.getKey();
             String name = e.getValue();
@@ -98,25 +93,28 @@ public final class FakePlayerManager {
             }
 
             Component displayName = Component.text(TAB_PREFIX + name);
-            infos.add(new WrapperPlayServerPlayerInfoUpdate.PlayerInfo(
-                    profile, true, 0, GameMode.SURVIVAL, displayName, null
-            ));
+            if (VERSION.splitPlayerInfo()) {
+                infos.add(new WrapperPlayServerPlayerInfoUpdate.PlayerInfo(
+                        profile, true, 0, GameMode.SURVIVAL, displayName, null));
+            } else {
+                legacy.add(new WrapperPlayServerPlayerInfo.PlayerData(displayName, profile, GameMode.SURVIVAL, 0));
+            }
         }
 
-        sendPacket(viewer, new WrapperPlayServerPlayerInfoUpdate(
-                WrapperPlayServerPlayerInfoUpdate.Action.ADD_PLAYER, infos));
-        sendPacket(viewer, new WrapperPlayServerPlayerInfoUpdate(
-                WrapperPlayServerPlayerInfoUpdate.Action.UPDATE_LISTED, infos));
-        sendPacket(viewer, new WrapperPlayServerPlayerInfoUpdate(
-                WrapperPlayServerPlayerInfoUpdate.Action.UPDATE_LATENCY, infos));
-        sendPacket(viewer, new WrapperPlayServerPlayerInfoUpdate(
-                WrapperPlayServerPlayerInfoUpdate.Action.UPDATE_GAME_MODE, infos));
-        sendPacket(viewer, new WrapperPlayServerPlayerInfoUpdate(
-                WrapperPlayServerPlayerInfoUpdate.Action.UPDATE_DISPLAY_NAME, infos));
+        if (VERSION.splitPlayerInfo()) {
+            sendPacket(viewer, new WrapperPlayServerPlayerInfoUpdate(EnumSet.of(
+                    WrapperPlayServerPlayerInfoUpdate.Action.ADD_PLAYER,
+                    WrapperPlayServerPlayerInfoUpdate.Action.UPDATE_LISTED,
+                    WrapperPlayServerPlayerInfoUpdate.Action.UPDATE_LATENCY,
+                    WrapperPlayServerPlayerInfoUpdate.Action.UPDATE_GAME_MODE,
+                    WrapperPlayServerPlayerInfoUpdate.Action.UPDATE_DISPLAY_NAME), infos));
+        } else {
+            sendPacket(viewer, new WrapperPlayServerPlayerInfo(WrapperPlayServerPlayerInfo.Action.ADD_PLAYER, legacy));
+        }
 
         // ===== 阶段 2：延后 2 tick 生成实体 =====
         plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
-            if (!viewer.isOnline()) {
+            if (!viewer.isOnline() || sessionEntities.get(sessionId) != entities) {
                 return;
             }
 
@@ -132,22 +130,25 @@ public final class FakePlayerManager {
                 double x = pos[0], y = pos[1], z = pos[2];
                 float yaw = (float) pos[3], pitch = (float) pos[4];
 
-                WrapperPlayServerSpawnEntity spawn = new WrapperPlayServerSpawnEntity(
-                        entityId, Optional.of(uuid), EntityTypes.PLAYER,
-                        new Vector3d(x, y, z), yaw, pitch, yaw, 0, Optional.empty()
-                );
-                sendPacket(viewer, spawn);
+                Vector3d position = new Vector3d(x, y, z);
+                if (VERSION.genericPlayerSpawn()) {
+                    sendPacket(viewer, new WrapperPlayServerSpawnEntity(entityId, Optional.of(uuid),
+                            EntityTypes.PLAYER, position, pitch, yaw, yaw, 0, Optional.empty()));
+                } else {
+                    sendPacket(viewer, new WrapperPlayServerSpawnPlayer(entityId, uuid, position,
+                            yaw, pitch, Collections.emptyList()));
+                }
                 pendingSkinMetadata.add(entityId);
             }
 
             // 统一延后 1 tick 批量发皮肤层，避免每个 NPC 起一个任务
             plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
-                if (!viewer.isOnline()) return;
+                if (!viewer.isOnline() || sessionEntities.get(sessionId) != entities) return;
                 for (int entityId : pendingSkinMetadata) {
                     try {
                         // 强转 (byte) 至关重要：否则 PacketEvents 会按 VarInt 序列化导致客户端掉线
-                        EntityData skinData = new EntityData(
-                                SKIN_LAYERS_INDEX, EntityDataTypes.BYTE, (byte) 0x7F);
+                        EntityData<Byte> skinData = new EntityData<>(
+                                VERSION.skinLayerIndex(), EntityDataTypes.BYTE, (byte) 0x7F);
                         sendPacket(viewer, new WrapperPlayServerEntityMetadata(
                                 entityId, Collections.singletonList(skinData)));
                     } catch (Exception ex) {
@@ -217,9 +218,13 @@ public final class FakePlayerManager {
         if (last != null && last == flags) return;
         cache.put(playerUuid, flags);
 
-        EntityData data = new EntityData(ENTITY_FLAGS_INDEX, EntityDataTypes.BYTE, flags);
-        sendPacket(viewer, new WrapperPlayServerEntityMetadata(
-                entityId, Collections.singletonList(data)));
+        List<EntityData<?>> data = new ArrayList<>(2);
+        data.add(new EntityData<>(ENTITY_FLAGS_INDEX, EntityDataTypes.BYTE, flags));
+        if (VERSION.poseMetadata()) {
+            data.add(new EntityData<>(6, EntityDataTypes.ENTITY_POSE,
+                    sneaking ? EntityPose.CROUCHING : EntityPose.STANDING));
+        }
+        sendPacket(viewer, new WrapperPlayServerEntityMetadata(entityId, data));
     }
 
     /**
@@ -233,13 +238,10 @@ public final class FakePlayerManager {
 
         List<Equipment> equipmentList = new ArrayList<>(2);
         equipmentList.add(new Equipment(EquipmentSlot.MAIN_HAND, toItemOrAir(mainHandMaterial)));
-        equipmentList.add(new Equipment(EquipmentSlot.OFF_HAND, toItemOrAir(offHandMaterial)));
-
-        try {
-            sendPacket(viewer, new WrapperPlayServerEntityEquipment(entityId, equipmentList));
-        } catch (Exception ex) {
-            plugin.getLogger().warning("发送装备包失败: " + ex.getMessage());
+        if (VERSION.offHand()) {
+            equipmentList.add(new Equipment(EquipmentSlot.OFF_HAND, toItemOrAir(offHandMaterial)));
         }
+        sendEquipment(viewer, entityId, equipmentList);
     }
 
     /** 更新护甲四件套（头盔/胸甲/护腿/靴子）。 */
@@ -254,10 +256,20 @@ public final class FakePlayerManager {
         equipmentList.add(new Equipment(EquipmentSlot.LEGGINGS, toItemOrAir(leggings)));
         equipmentList.add(new Equipment(EquipmentSlot.BOOTS, toItemOrAir(boots)));
 
+        sendEquipment(viewer, entityId, equipmentList);
+    }
+
+    private void sendEquipment(Player viewer, int entityId, List<Equipment> slots) {
         try {
-            sendPacket(viewer, new WrapperPlayServerEntityEquipment(entityId, equipmentList));
+            if (VERSION.equipmentList()) {
+                sendPacket(viewer, new WrapperPlayServerEntityEquipment(entityId, slots));
+            } else {
+                for (Equipment slot : slots) {
+                    sendPacket(viewer, new WrapperPlayServerEntityEquipment(entityId, Collections.singletonList(slot)));
+                }
+            }
         } catch (Exception ex) {
-            plugin.getLogger().warning("发送护甲包失败: " + ex.getMessage());
+            plugin.getLogger().warning("发送装备包失败: " + ex.getMessage());
         }
     }
 
@@ -271,12 +283,16 @@ public final class FakePlayerManager {
         } catch (Exception ignored) {}
     }
 
-    /** 受击/死亡状态。1.21.1 的实体状态码：2 = 受击闪红，3 = 死亡倒地。 */
+    /** 1.19.4 开始使用独立受击动画包。 */
     public void playStatus(Player viewer, UUID sessionId, UUID playerUuid, boolean death) {
         Integer entityId = entityId(sessionId, playerUuid);
         if (entityId == null) return;
         try {
-            sendPacket(viewer, new WrapperPlayServerEntityStatus(entityId, death ? 3 : 2));
+            if (!death && VERSION.hurtAnimation()) {
+                sendPacket(viewer, new WrapperPlayServerHurtAnimation(entityId, 0F));
+            } else {
+                sendPacket(viewer, new WrapperPlayServerEntityStatus(entityId, death ? 3 : 2));
+            }
         } catch (Exception ignored) {}
     }
 
@@ -310,7 +326,7 @@ public final class FakePlayerManager {
     private static ItemStack airItem() {
         // 走 getByName 而不是 ItemTypes.AIR 常量：
         // 这条 API 项目里已经在用，避免不同 PacketEvents 小版本字段名差异导致编译失败
-        var air = ItemTypes.getByName("minecraft:air");
+        com.github.retrooper.packetevents.protocol.item.type.ItemType air = ItemTypes.getByName("minecraft:air");
         if (air == null) {
             air = ItemTypes.getByName("minecraft:stone");
         }
@@ -319,11 +335,13 @@ public final class FakePlayerManager {
 
     private ItemStack toItem(String materialName) {
         if (materialName == null || materialName.isEmpty()) return null;
-        String id = materialName.toLowerCase();
+        String id = net.bai.baireplay.ServerVersion.itemName(materialName);
         if (!id.contains(":")) id = "minecraft:" + id;
         try {
-            var type = ItemTypes.getByName(id);
-            if (type == null) return null;
+            com.github.retrooper.packetevents.protocol.item.type.ItemType type = ItemTypes.getByName(id);
+            if (type == null || type.getId(PacketEvents.getAPI().getServerManager().getVersion().toClientVersion()) < 0) {
+                return null;
+            }
             return ItemStack.builder().type(type).amount(1).build();
         } catch (Exception e) {
             return null;
@@ -344,7 +362,7 @@ public final class FakePlayerManager {
         if (viewer != null && viewer.isOnline() && entities != null && !entities.isEmpty()) {
             int[] ids = entities.values().stream().mapToInt(Integer::intValue).toArray();
             try {
-                sendPacket(viewer, new WrapperPlayServerDestroyEntities(ids));
+                destroy(viewer, ids);
             } catch (Exception ignored) {}
         }
 
@@ -357,7 +375,17 @@ public final class FakePlayerManager {
         }
         if (viewer != null && viewer.isOnline() && !toRemove.isEmpty()) {
             try {
-                sendPacket(viewer, new WrapperPlayServerPlayerInfoRemove(new ArrayList<>(toRemove)));
+                if (VERSION.splitPlayerInfo()) {
+                    sendPacket(viewer, new WrapperPlayServerPlayerInfoRemove(new ArrayList<>(toRemove)));
+                } else {
+                    List<WrapperPlayServerPlayerInfo.PlayerData> legacy = new ArrayList<>();
+                    for (UUID id : toRemove) {
+                        legacy.add(new WrapperPlayServerPlayerInfo.PlayerData(
+                                null, new UserProfile(id, ""), GameMode.SURVIVAL, 0));
+                    }
+                    sendPacket(viewer, new WrapperPlayServerPlayerInfo(
+                            WrapperPlayServerPlayerInfo.Action.REMOVE_PLAYER, legacy));
+                }
             } catch (Exception ignored) {}
         }
     }
@@ -367,6 +395,14 @@ public final class FakePlayerManager {
         sessionProfiles.remove(sessionId);
         lastPositions.remove(sessionId);
         lastFlags.remove(sessionId);
+    }
+
+    static void destroy(Player viewer, int[] ids) {
+        if (VERSION.singleDestroy()) {
+            for (int id : ids) sendPacket(viewer, new WrapperPlayServerDestroyEntities(id));
+        } else if (ids.length > 0) {
+            sendPacket(viewer, new WrapperPlayServerDestroyEntities(ids));
+        }
     }
 
     private static void sendPacket(Player viewer,

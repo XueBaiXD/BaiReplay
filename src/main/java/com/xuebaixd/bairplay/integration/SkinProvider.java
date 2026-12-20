@@ -1,5 +1,6 @@
 package com.xuebaixd.bairplay.integration;
 
+import net.bai.baireplay.BukkitCompat;
 import com.xuebaixd.bairplay.BaiReplayPlugin;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
@@ -81,7 +82,7 @@ public final class SkinProvider {
                         .invoke(playerStorage, uuid);
             }
 
-            if (skinOpt == null || skinOpt.isEmpty()) return null;
+            if (skinOpt == null || !skinOpt.isPresent()) return null;
 
             Object prop = skinOpt.get();
             String value = (String) prop.getClass().getMethod("getValue").invoke(prop);
@@ -107,18 +108,7 @@ public final class SkinProvider {
             Player online = Bukkit.getPlayer(uuid);
             if (online == null) return null;
 
-            var profile = online.getPlayerProfile();
-            if (profile == null) return null;
-
-            for (var prop : profile.getProperties()) {
-                if ("textures".equals(prop.getName())) {
-                    String value = prop.getValue();
-                    String signature = prop.getSignature();
-                    if (value != null && signature != null) {
-                        return new String[]{value, signature};
-                    }
-                }
-            }
+            return BukkitCompat.skin(online);
         } catch (Throwable e) {
             plugin.getLogger().fine("[皮肤] Paper 获取失败: " + e.getMessage());
         }

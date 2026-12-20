@@ -45,8 +45,9 @@ public final class ReplayRepository {
     public String findGameIdByRoomId(String roomId) throws SQLException {
         try (Connection conn = db.getConnection();
              PreparedStatement ps = conn.prepareStatement(
-                     "SELECT game_id FROM bairplay_replay WHERE room_id = ? LIMIT 1")) {
+                     "SELECT game_id FROM bairplay_replay WHERE room_id = ? AND expires_at > ? LIMIT 1")) {
             ps.setString(1, roomId);
+            ps.setLong(2, System.currentTimeMillis());
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() ? rs.getString(1) : null;
             }
@@ -166,10 +167,11 @@ public final class ReplayRepository {
         String sql = "SELECT game_id, room_id, server_id, map_id, map_version, " +
                 "start_time, end_time, duration_ms, player_count, players_json, " +
                 "format_version, size_bytes, checksum, created_at, expires_at " +
-                "FROM bairplay_replay WHERE room_id = ? LIMIT 1";
+                "FROM bairplay_replay WHERE room_id = ? AND expires_at > ? LIMIT 1";
         try (Connection conn = db.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, roomId);
+            ps.setLong(2, System.currentTimeMillis());
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) return null;
                 return new ReplayMetadata(
@@ -195,6 +197,12 @@ public final class ReplayRepository {
 
     public void saveReplay(ReplayMetadata meta, byte[] data,
                            long retentionMinutes, int chunkSizeKb) throws SQLException {
+        if (data == null || data.length == 0 || data.length != meta.sizeBytes()) {
+            throw new SQLException("回放数据为空或长度不匹配");
+        }
+        if (chunkSizeKb <= 0 || chunkSizeKb > Integer.MAX_VALUE / 1024) {
+            throw new SQLException("无效的回放分块大小: " + chunkSizeKb);
+        }
 
         long expiresAt;
         if (retentionMinutes < 0) {
@@ -212,7 +220,7 @@ public final class ReplayRepository {
                 insertMetadata(conn, meta, expiresAt);
                 insertChunks(conn, meta.gameId(), data, chunkSizeKb);
                 conn.commit();
-            } catch (SQLException e) {
+            } catch (SQLException | RuntimeException e) {
                 try { conn.rollback(); } catch (SQLException ignored) {}
                 throw e;
             } finally {
@@ -247,18 +255,16 @@ public final class ReplayRepository {
     public void saveReturnLocation(UUID uuid, String server, String world,
                                    double x, double y, double z,
                                    float yaw, float pitch) throws SQLException {
-        String sql = """
-            INSERT INTO bairplay_return_location
-                (player_uuid, server, world, x, y, z, yaw, pitch, created_at, expires_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?)
-            ON DUPLICATE KEY UPDATE
-                server = VALUES(server),
-                world = VALUES(world),
-                x = VALUES(x), y = VALUES(y), z = VALUES(z),
-                yaw = VALUES(yaw), pitch = VALUES(pitch),
-                created_at = VALUES(created_at),
-                expires_at = VALUES(expires_at)
-        """;
+        String sql = "INSERT INTO bairplay_return_location " +
+                "(player_uuid, server, world, x, y, z, yaw, pitch, created_at, expires_at) " +
+                "VALUES (?,?,?,?,?,?,?,?,?,?) " +
+                "ON DUPLICATE KEY UPDATE " +
+                "server = VALUES(server), " +
+                "world = VALUES(world), " +
+                "x = VALUES(x), y = VALUES(y), z = VALUES(z), " +
+                "yaw = VALUES(yaw), pitch = VALUES(pitch), " +
+                "created_at = VALUES(created_at), " +
+                "expires_at = VALUES(expires_at) ";
         long now = System.currentTimeMillis();
         try (Connection conn = db.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -277,6 +283,10 @@ public final class ReplayRepository {
     }
 
     public ReturnLocation consumeReturnLocation(UUID uuid) throws SQLException {
+        return consumeReturnLocation(uuid, null);
+    }
+
+    public ReturnLocation consumeReturnLocation(UUID uuid, String origin) throws SQLException {
         try (Connection conn = db.getConnection()) {
             boolean prevAuto = conn.getAutoCommit();
             conn.setAutoCommit(false);
@@ -288,6 +298,10 @@ public final class ReplayRepository {
                     ps.setString(1, uuid.toString());
                     try (ResultSet rs = ps.executeQuery()) {
                         if (rs.next()) {
+                            if (origin != null && !origin.equals(rs.getString("server"))) {
+                                conn.rollback();
+                                return null;
+                            }
                             long expiresAt = rs.getLong("expires_at");
                             if (expiresAt > System.currentTimeMillis()) {
                                 result = new ReturnLocation(
@@ -408,13 +422,11 @@ public final class ReplayRepository {
 
     private void insertMetadata(Connection conn, ReplayMetadata meta, long expiresAt)
             throws SQLException {
-        String sql = """
-            INSERT INTO bairplay_replay
-                (game_id, room_id, server_id, map_id, map_version,
-                 start_time, end_time, duration_ms, player_count, players_json,
-                 format_version, size_bytes, checksum, created_at, expires_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-        """;
+        String sql = "INSERT INTO bairplay_replay " +
+                "(game_id, room_id, server_id, map_id, map_version, " +
+                "start_time, end_time, duration_ms, player_count, players_json, " +
+                "format_version, size_bytes, checksum, created_at, expires_at) " +
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ";
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, meta.gameId());
             ps.setString(2, meta.roomId());
@@ -440,7 +452,7 @@ public final class ReplayRepository {
         if (data == null || data.length == 0) return;
 
         int chunkSize = Math.max(1, chunkSizeKb) * 1024;
-        int total = (data.length + chunkSize - 1) / chunkSize;
+        int total = 1 + (data.length - 1) / chunkSize;
 
         String sql = "INSERT INTO bairplay_replay_chunk (game_id, chunk_index, data) VALUES (?,?,?)";
         try (PreparedStatement ps = conn.prepareStatement(sql)) {

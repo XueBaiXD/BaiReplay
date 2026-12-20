@@ -1,6 +1,8 @@
 package com.xuebaixd.bairplay.playback;
 
 import com.github.retrooper.packetevents.PacketEvents;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSpawnLivingEntity;
+import static net.bai.baireplay.BukkitCompat.VERSION;
 import com.github.retrooper.packetevents.protocol.entity.type.EntityType;
 import com.github.retrooper.packetevents.protocol.entity.type.EntityTypes;
 import com.github.retrooper.packetevents.util.Vector3d;
@@ -120,7 +122,7 @@ public final class FakeEntityManager {
         if (ids.length == 0) return;
 
         try {
-            sendPacket(viewer, new WrapperPlayServerDestroyEntities(ids));
+            FakePlayerManager.destroy(viewer, ids);
         } catch (Exception ignored) {}
     }
 
@@ -152,10 +154,16 @@ public final class FakeEntityManager {
     private boolean sendSpawn(Player viewer, EntityState state) {
         try {
             state.entityId = entityIdCounter.incrementAndGet();
-            sendPacket(viewer, new WrapperPlayServerSpawnEntity(
-                    state.entityId, Optional.of(state.uuid), state.type,
-                    new Vector3d(state.x, state.y, state.z),
-                    state.yaw, state.pitch, state.yaw, 0, Optional.empty()));
+            Vector3d position = new Vector3d(state.x, state.y, state.z);
+            if (!VERSION.genericMobSpawn() && EntityTypes.isTypeInstanceOf(state.type, EntityTypes.LIVINGENTITY)) {
+                sendPacket(viewer, new WrapperPlayServerSpawnLivingEntity(
+                        state.entityId, state.uuid, state.type, position, state.yaw, state.pitch, state.yaw,
+                        new Vector3d(0, 0, 0), Collections.emptyList()));
+            } else {
+                sendPacket(viewer, new WrapperPlayServerSpawnEntity(
+                        state.entityId, Optional.of(state.uuid), state.type, position,
+                        state.pitch, state.yaw, state.yaw, 0, Optional.empty()));
+            }
             return true;
         } catch (Exception e) {
             return false;
@@ -181,13 +189,18 @@ public final class FakeEntityManager {
             if (type != null) return type;
 
             switch (name) {
-                case "primed_tnt" -> type = EntityTypes.getByName("minecraft:tnt");
-                case "fishing_bobber" -> type = EntityTypes.getByName("minecraft:fishing_bobber");
-                case "experience_bottle" -> type = EntityTypes.getByName("minecraft:experience_bottle");
-                case "leash_knot" -> type = EntityTypes.getByName("minecraft:leash_knot");
-                default -> {
-                }
+                case "primed_tnt": type = EntityTypes.getByName("minecraft:tnt"); break;
+                case "fishing_hook": name = "fishing_bobber"; break;
+                case "thrown_exp_bottle": name = "experience_bottle"; break;
+                case "ender_signal": name = "eye_of_ender"; break;
+                case "firework": name = "firework_rocket"; break;
+                case "snowman": name = "snow_golem"; break;
+                case "mushroom_cow": name = "mooshroom"; break;
+                case "splash_potion": name = "potion"; break;
+                case "pig_zombie": name = "zombified_piglin"; break;
+                default: return null;
             }
+            if (type == null) type = EntityTypes.getByName("minecraft:" + name);
             return type;
         } catch (Exception e) {
             plugin.getLogger().fine("[回放] 未知实体类型: " + bukkitName);

@@ -1,10 +1,9 @@
 package com.xuebaixd.bairplay.playback;
 
+import net.bai.baireplay.BukkitCompat;
 import com.xuebaixd.bairplay.BaiReplayPlugin;
 import com.xuebaixd.bairplay.config.MapEntry;
 import com.xuebaixd.bairplay.integration.ProxyRouter;
-import com.destroystokyo.paper.profile.PlayerProfile;
-import com.destroystokyo.paper.profile.ProfileProperty;
 import com.xuebaixd.bairplay.playback.data.PlayerTimeline;
 import com.xuebaixd.bairplay.playback.data.ReplayData;
 import com.xuebaixd.bairplay.recording.ChatMessage;
@@ -14,10 +13,6 @@ import com.xuebaixd.bairplay.recording.EntitySpawn;
 import com.xuebaixd.bairplay.recording.PlayerAction;
 import com.xuebaixd.bairplay.recording.PlayerActionType;
 import com.xuebaixd.bairplay.recording.PlayerState;
-import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.event.ClickEvent;
-import net.kyori.adventure.text.event.HoverEvent;
-import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
@@ -111,6 +106,7 @@ public final class ReplaySession {
     private final boolean previousSilent;
     private final Location previousLocation;
     private final ItemStack[] previousInventory;
+    private final ItemStack[] previousArmor;
     private final ItemStack previousCursor;
     private final int previousLevel;
     private final float previousExp;
@@ -151,11 +147,12 @@ public final class ReplaySession {
         this.previousGameMode = viewer.getGameMode();
         this.previousAllowFlight = viewer.getAllowFlight();
         this.previousFlying = viewer.isFlying();
-        this.previousInvulnerable = viewer.isInvulnerable();
-        this.previousCollidable = viewer.isCollidable();
-        this.previousSilent = viewer.isSilent();
+        this.previousInvulnerable = BukkitCompat.flag(viewer, "Invulnerable", false);
+        this.previousCollidable = BukkitCompat.flag(viewer, "Collidable", true);
+        this.previousSilent = BukkitCompat.flag(viewer, "Silent", false);
         this.previousLocation = viewer.getLocation().clone();
         this.previousInventory = deepCopyInventory(viewer.getInventory().getContents());
+        this.previousArmor = deepCopyInventory(viewer.getInventory().getArmorContents());
         this.previousCursor = cloneItem(viewer.getItemOnCursor());
         this.previousLevel = viewer.getLevel();
         this.previousExp = viewer.getExp();
@@ -221,17 +218,20 @@ public final class ReplaySession {
             }
             if (startLoc == null) startLoc = world.getSpawnLocation();
 
+            if (!viewer.teleport(startLoc)) {
+                throw new IllegalStateException("传送到回放地图失败");
+            }
             stateChanged = true;
-            viewer.teleport(startLoc);
             viewer.setGameMode(GameMode.ADVENTURE);
             viewer.setAllowFlight(true);
             viewer.setFlying(true);
-            viewer.setInvulnerable(true);
-            viewer.setCollidable(false);
-            viewer.setSilent(true);
+            BukkitCompat.setFlag(viewer, "Invulnerable", true);
+            BukkitCompat.setFlag(viewer, "Collidable", false);
+            BukkitCompat.setFlag(viewer, "Silent", true);
             viewer.setFlySpeed(0.05f);
 
             viewer.getInventory().clear();
+            viewer.getInventory().setArmorContents(new ItemStack[4]);
             giveControlItems();
             updateXpBar();
 
@@ -255,13 +255,18 @@ public final class ReplaySession {
                     // 所以初始位置/装备必须在这之后补发，否则 NPC 会光着手站在原点。
                     plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
                         if (cleanedUp || !viewer.isOnline()) return;
-                        lastMainHand.clear();
-                        lastOffHand.clear();
-                        lastArmorKey.clear();
-                        fakePlayers.resetPositionCache(sessionId);
-                        initializeAt(cursorTick);
-                        this.task = plugin.getServer().getScheduler().runTaskTimer(
-                                plugin, this::tick, 1L, 1L);
+                        try {
+                            lastMainHand.clear();
+                            lastOffHand.clear();
+                            lastArmorKey.clear();
+                            fakePlayers.resetPositionCache(sessionId);
+                            initializeAt(cursorTick);
+                            this.task = plugin.getServer().getScheduler().runTaskTimer(
+                                    plugin, this::tick, 1L, 1L);
+                        } catch (RuntimeException ex) {
+                            plugin.getLogger().warning("回放时间轴初始化失败: " + ex.getMessage());
+                            stopSelf();
+                        }
                     }, 3L);
 
                 } catch (Exception e) {
@@ -320,12 +325,12 @@ public final class ReplaySession {
     // =====================================================
 
     private void giveControlItems() {
-        var inv = viewer.getInventory();
+        org.bukkit.inventory.PlayerInventory inv = viewer.getInventory();
         int interval = Math.max(1, plugin.config().replay().fastForwardInterval());
 
         inv.setItem(0, namedItem(Material.COMPASS, "§f传送到玩家",
                 "§7右键选择要传送到的玩家，或进入第一人称"));
-        inv.setItem(1, namedItem(Material.CLOCK, "§f放慢倍速",
+        inv.setItem(1, namedItem(BukkitCompat.CLOCK, "§f放慢倍速",
                 "§7降低回放播放速度", "§7当前: §f" + speed + "x"));
         inv.setItem(3, headItem(plugin.config().rewindHeadTexture(),
                 "§f◀ 后退 " + interval + " 秒",
@@ -339,7 +344,7 @@ public final class ReplaySession {
                 "§f前进 " + interval + " 秒 ▶",
                 "§7点击前进 §f" + interval + " §7秒",
                 "§8贴图可在 config.yml 的 gui.heads.forward 自定义"));
-        inv.setItem(7, namedItem(Material.CLOCK, "§f加快倍速",
+        inv.setItem(7, namedItem(BukkitCompat.CLOCK, "§f加快倍速",
                 "§7提高回放播放速度", "§7当前: §f" + speed + "x"));
         inv.setItem(8, namedItem(Material.NETHER_STAR, "§e回放菜单",
                 "§7右键打开回放菜单"));
@@ -350,25 +355,7 @@ public final class ReplaySession {
      * texturesValue 为空时退回普通头颅，功能不受影响。
      */
     private ItemStack headItem(String texturesValue, String name, String... lore) {
-        ItemStack item = new ItemStack(Material.PLAYER_HEAD);
-        ItemMeta rawMeta = item.getItemMeta();
-        if (!(rawMeta instanceof SkullMeta meta)) {
-            return namedItem(Material.PLAYER_HEAD, name, lore);
-        }
-
-        if (texturesValue != null && !texturesValue.isBlank()) {
-            try {
-                PlayerProfile profile = Bukkit.createProfile(UUID.randomUUID(), null);
-                profile.setProperty(new ProfileProperty("textures", texturesValue.trim()));
-                meta.setPlayerProfile(profile);
-            } catch (Exception ignored) {
-            }
-        }
-
-        meta.setDisplayName(name);
-        if (lore.length > 0) meta.setLore(Arrays.asList(lore));
-        item.setItemMeta(meta);
-        return item;
+        return com.xuebaixd.bairplay.ui.GuiItems.headFromTexture(texturesValue, name, Arrays.asList(lore));
     }
 
     /** 取某个回放玩家的皮肤数据（value + signature），供 UI 头颅使用。 */
@@ -398,13 +385,13 @@ public final class ReplaySession {
     }
 
     public void refreshHotbar() {
-        var inv = viewer.getInventory();
+        org.bukkit.inventory.PlayerInventory inv = viewer.getInventory();
 
         ItemStack slow = inv.getItem(1);
-        if (slow != null && slow.getType() == Material.CLOCK) {
+        if (slow != null && slow.getType() == BukkitCompat.CLOCK) {
             ItemMeta meta = slow.getItemMeta();
             if (meta != null) {
-                meta.setLore(List.of("§7降低回放播放速度", "§7当前: §f" + speed + "x"));
+                meta.setLore(java.util.Arrays.asList("§7降低回放播放速度", "§7当前: §f" + speed + "x"));
                 slow.setItemMeta(meta);
                 inv.setItem(1, slow);
             }
@@ -414,7 +401,7 @@ public final class ReplaySession {
             ItemMeta meta = pause.getItemMeta();
             if (meta != null) {
                 meta.setDisplayName(paused ? "§a继续播放" : "§f暂停播放");
-                meta.setLore(List.of(
+                meta.setLore(java.util.Arrays.asList(
                         "§7当前: " + (paused ? "§c已暂停" : "§a播放中"),
                         "§e右键切换"));
                 pause.setItemMeta(meta);
@@ -422,10 +409,10 @@ public final class ReplaySession {
             }
         }
         ItemStack fast = inv.getItem(7);
-        if (fast != null && fast.getType() == Material.CLOCK) {
+        if (fast != null && fast.getType() == BukkitCompat.CLOCK) {
             ItemMeta meta = fast.getItemMeta();
             if (meta != null) {
-                meta.setLore(List.of("§7提高回放播放速度", "§7当前: §f" + speed + "x"));
+                meta.setLore(java.util.Arrays.asList("§7提高回放播放速度", "§7当前: §f" + speed + "x"));
                 fast.setItemMeta(meta);
                 inv.setItem(7, fast);
             }
@@ -560,11 +547,12 @@ public final class ReplaySession {
             if (playback == null) continue;
 
             switch (action.type()) {
-                case SWING -> fakePlayers.playSwing(viewer, sessionId, playback);
-                case HURT -> fakePlayers.playStatus(viewer, sessionId, playback, false);
-                case DEATH -> {
+                case SWING: fakePlayers.playSwing(viewer, sessionId, playback); break;
+                case HURT: fakePlayers.playStatus(viewer, sessionId, playback, false); break;
+                case DEATH: {
                     deadPlayers.add(playback);
                     fakePlayers.playStatus(viewer, sessionId, playback, true);
+                    break;
                 }
             }
         }
@@ -587,11 +575,7 @@ public final class ReplaySession {
 
             if (chatTimeline) {
                 // 聊天时间轴：点聊天直接跳到那一刻（与 Hypixel 一致）
-                viewer.sendMessage(LegacyComponentSerializer.legacySection()
-                        .deserialize(line)
-                        .clickEvent(ClickEvent.runCommand("/replay seek " + sec))
-                        .hoverEvent(HoverEvent.showText(
-                                Component.text("§7点击跳转到 §f" + time))));
+                BukkitCompat.clickable(viewer, line, "/replay seek " + sec, false);
             } else {
                 viewer.sendMessage(line);
             }
@@ -731,8 +715,7 @@ public final class ReplaySession {
                 + (speed != 1.0 ? "  §e" + speed + "x" : "")
                 + (flySpeedMultiplier != 1.0 ? "  §b飞" + flySpeedMultiplier + "x" : "");
 
-        // 必须走 legacy 反序列化，Component.text 不会解析 § 颜色码
-        viewer.sendActionBar(LegacyComponentSerializer.legacySection().deserialize(legacy));
+        BukkitCompat.actionBar(viewer, legacy);
     }
 
     // =====================================================
@@ -913,7 +896,7 @@ public final class ReplaySession {
     public void setProgressVisible(boolean visible) {
         this.progressVisible = visible;
         if (!visible) {
-            viewer.sendActionBar(Component.empty());
+            BukkitCompat.actionBar(viewer, "");
         } else {
             sendProgress();
         }
@@ -927,7 +910,7 @@ public final class ReplaySession {
             if (on) {
                 viewer.addPotionEffect(new PotionEffect(
                         PotionEffectType.NIGHT_VISION, Integer.MAX_VALUE, 0,
-                        false, false, false));
+                        false, false));
             } else {
                 viewer.removePotionEffect(PotionEffectType.NIGHT_VISION);
             }
@@ -1052,7 +1035,7 @@ public final class ReplaySession {
             try {
                 Block block = world.getBlockAt(pos.x(), pos.y(), pos.z());
                 BlockInjector.sendRaw(viewer, pos.x(), pos.y(), pos.z(),
-                        block.getBlockData().getAsString());
+                        BukkitCompat.blockState(block));
             } catch (Exception ignored) {
                 // 坐标越界等异常跳过，不影响其它方块
             }
@@ -1079,12 +1062,13 @@ public final class ReplaySession {
             viewer.setGameMode(previousGameMode);
             viewer.setAllowFlight(previousAllowFlight);
             viewer.setFlying(previousFlying);
-            viewer.setInvulnerable(previousInvulnerable);
-            viewer.setCollidable(previousCollidable);
-            viewer.setSilent(previousSilent);
+            BukkitCompat.setFlag(viewer, "Invulnerable", previousInvulnerable);
+            BukkitCompat.setFlag(viewer, "Collidable", previousCollidable);
+            BukkitCompat.setFlag(viewer, "Silent", previousSilent);
             try { viewer.setFlySpeed(previousFlySpeed); } catch (Exception ignored) {}
 
             viewer.getInventory().setContents(previousInventory);
+            viewer.getInventory().setArmorContents(previousArmor);
             try { viewer.setItemOnCursor(previousCursor); } catch (Exception ignored) {}
 
             viewer.setLevel(previousLevel);
@@ -1155,7 +1139,7 @@ public final class ReplaySession {
         if (returnServer != null && !returnServer.isEmpty()
                 && router != null
                 && router.isAvailable()
-                && viewer.isOnline()) {
+                && plugin.isEnabled() && viewer.isOnline()) {
             plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
                 try {
                     if (viewer.isOnline()) {
@@ -1166,5 +1150,34 @@ public final class ReplaySession {
         }
     }
 
-    private record BlockPos(int x, int y, int z) {}
+    private static final class BlockPos {
+        private final int x;
+        private final int y;
+        private final int z;
+
+        private BlockPos(int x, int y, int z) {
+            this.x = x;
+            this.y = y;
+            this.z = z;
+        }
+
+        public int x() { return x; }
+        public int y() { return y; }
+        public int z() { return z; }
+
+        @Override
+        public boolean equals(Object obj) {
+            if (obj == this) return true;
+            if (!(obj instanceof BlockPos)) return false;
+            BlockPos other = (BlockPos) obj;
+            return x == other.x
+                    && y == other.y
+                    && z == other.z;
+        }
+
+        @Override
+        public int hashCode() {
+            return java.util.Objects.hash(x, y, z);
+        }
+    }
 }

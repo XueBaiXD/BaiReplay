@@ -1,5 +1,6 @@
 package com.xuebaixd.bairplay.ui;
 
+import net.bai.baireplay.BukkitCompat;
 import com.xuebaixd.bairplay.BaiReplayPlugin;
 import com.xuebaixd.bairplay.playback.ReplaySession;
 import org.bukkit.Bukkit;
@@ -40,26 +41,26 @@ public final class SettingsMenu {
 
         // Slot 15: 播放速度
         inv.setItem(15, GuiItems.make(Material.FEATHER, "§f播放速度",
-                List.of("§7调整回放播放速度",
+                java.util.Arrays.asList("§7调整回放播放速度",
                         "§7当前: §f" + session.getSpeed() + "x",
                         "§e左键 +0.25x  §e右键 -0.25x")));
 
         // Slot 16: 快进间隔
         int interval = plugin.config().replay().fastForwardInterval();
         inv.setItem(16, GuiItems.make(Material.ARROW, "§f快进间隔",
-                List.of("§7前进/后退按钮的跳转秒数",
+                java.util.Arrays.asList("§7前进/后退按钮的跳转秒数",
                         "§7当前: §f" + interval + " 秒",
                         "§e修改 replay.yml 后 /replay reload 生效")));
 
         // Slot 17: 旁观飞行速度
-        inv.setItem(17, GuiItems.make(Material.ELYTRA, "§f旁观飞行速度",
-                List.of("§7调整回放里的飞行速度",
+        inv.setItem(17, GuiItems.make(BukkitCompat.ELYTRA, "§f旁观飞行速度",
+                java.util.Arrays.asList("§7调整回放里的飞行速度",
                         "§7当前: §f" + session.getFlySpeedMultiplier() + "x",
                         "§e左键 +0.25x  §e右键 -0.25x")));
 
         // Slot 22: 返回
         inv.setItem(22, GuiItems.make(Material.BARRIER, "§c返回",
-                List.of("§7回到回放菜单")));
+                java.util.Arrays.asList("§7回到回放菜单")));
 
         for (int i = 0; i < inv.getSize(); i++) {
             if (inv.getItem(i) == null) inv.setItem(i, GuiItems.filler());

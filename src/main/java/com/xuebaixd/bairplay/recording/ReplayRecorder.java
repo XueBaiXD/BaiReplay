@@ -29,6 +29,7 @@ public final class ReplayRecorder {
     private final Map<UUID, Integer> lastSampleTick = new ConcurrentHashMap<>();
 
     private volatile int currentTick = 0;
+    private volatile boolean formatLimitReached;
     private volatile long retentionMinutes = 30L;
 
     public ReplayRecorder(String gameId, String roomId, String mapId, int mapVersion,
@@ -43,6 +44,9 @@ public final class ReplayRecorder {
         for (UUID uuid : playerUuids) {
             this.players.put(uuid, playerNames.getOrDefault(uuid, "unknown"));
         }
+        if (players.size() > RecordingConstants.MAX_PLAYERS) {
+            throw new IllegalArgumentException("单局最多支持 " + RecordingConstants.MAX_PLAYERS + " 名玩家");
+        }
     }
 
     public int incrementTick() { return ++currentTick; }
@@ -50,7 +54,7 @@ public final class ReplayRecorder {
     public Set<UUID> playerUuids() { return players.keySet(); }
 
     public void setSkin(UUID uuid, String value, String signature) {
-        if (value != null && signature != null) {
+        if (players.containsKey(uuid) && value != null && signature != null) {
             playerSkins.put(uuid, new String[]{value, signature});
         }
     }
@@ -71,9 +75,17 @@ public final class ReplayRecorder {
         return (tick - lastTick) >= RecordingConstants.IDLE_SAMPLE_INTERVAL;
     }
 
+    /** 在锁内限制各流长度，尤其要防止同一 tick 内多个事件越界。 */
+    private <T> void append(List<T> stream, T value, int limit) {
+        if (stream.size() < limit) stream.add(value);
+        if (stream.size() >= limit) formatLimitReached = true;
+    }
+
+    public boolean formatLimitReached() { return formatLimitReached; }
+
     public void pushPlayerState(int tick, PlayerState state) {
         synchronized (stateLock) {
-            playerStates.add(new TimedPlayerState(tick, state));
+            append(playerStates, new TimedPlayerState(tick, state), RecordingConstants.MAX_STATES);
         }
         lastSampled.put(state.uuid(), state);
         lastSampleTick.put(state.uuid(), tick);
@@ -81,44 +93,44 @@ public final class ReplayRecorder {
 
     public void pushBlockChange(int tick, BlockChange change) {
         synchronized (stateLock) {
-            blockChanges.add(new TimedBlockChange(tick, change));
+            append(blockChanges, new TimedBlockChange(tick, change), RecordingConstants.MAX_BLOCKS);
         }
     }
 
     public void pushEvent(GameEvent event) {
         synchronized (stateLock) {
-            events.add(event);
+            append(events, event, RecordingConstants.MAX_EVENTS);
         }
     }
 
     public void pushAction(int tick, PlayerActionType type, UUID player) {
         synchronized (stateLock) {
-            actions.add(new PlayerAction(tick, type, player));
+            append(actions, new PlayerAction(tick, type, player), RecordingConstants.MAX_ACTIONS);
         }
     }
 
     public void pushChat(int tick, UUID player, String message) {
         if (message == null || message.isEmpty()) return;
         synchronized (stateLock) {
-            chats.add(new ChatMessage(tick, player, message));
+            append(chats, new ChatMessage(tick, player, message), RecordingConstants.MAX_CHATS);
         }
     }
 
     public void pushEntitySpawn(EntitySpawn spawn) {
         synchronized (stateLock) {
-            entitySpawns.add(spawn);
+            append(entitySpawns, spawn, RecordingConstants.MAX_ENTITY_SPAWNS);
         }
     }
 
     public void pushEntityMotion(EntityMotion motion) {
         synchronized (stateLock) {
-            entityMotions.add(motion);
+            append(entityMotions, motion, RecordingConstants.MAX_ENTITY_MOTIONS);
         }
     }
 
     public void pushEntityDespawn(EntityDespawn despawn) {
         synchronized (stateLock) {
-            entityDespawns.add(despawn);
+            append(entityDespawns, despawn, RecordingConstants.MAX_ENTITY_DESPAWNS);
         }
     }
 
@@ -193,6 +205,56 @@ public final class ReplayRecorder {
     public Map<UUID, String> players() { return players; }
     public Map<UUID, String[]> playerSkins() { return playerSkins; }
 
-    public record TimedPlayerState(int tick, PlayerState state) {}
-    public record TimedBlockChange(int tick, BlockChange change) {}
+    public static final class TimedPlayerState {
+        private final int tick;
+        private final PlayerState state;
+
+        public TimedPlayerState(int tick, PlayerState state) {
+            this.tick = tick;
+            this.state = state;
+        }
+
+        public int tick() { return tick; }
+        public PlayerState state() { return state; }
+
+        @Override
+        public boolean equals(Object obj) {
+            if (obj == this) return true;
+            if (!(obj instanceof TimedPlayerState)) return false;
+            TimedPlayerState other = (TimedPlayerState) obj;
+            return tick == other.tick
+                    && java.util.Objects.equals(state, other.state);
+        }
+
+        @Override
+        public int hashCode() {
+            return java.util.Objects.hash(tick, state);
+        }
+    }
+    public static final class TimedBlockChange {
+        private final int tick;
+        private final BlockChange change;
+
+        public TimedBlockChange(int tick, BlockChange change) {
+            this.tick = tick;
+            this.change = change;
+        }
+
+        public int tick() { return tick; }
+        public BlockChange change() { return change; }
+
+        @Override
+        public boolean equals(Object obj) {
+            if (obj == this) return true;
+            if (!(obj instanceof TimedBlockChange)) return false;
+            TimedBlockChange other = (TimedBlockChange) obj;
+            return tick == other.tick
+                    && java.util.Objects.equals(change, other.change);
+        }
+
+        @Override
+        public int hashCode() {
+            return java.util.Objects.hash(tick, change);
+        }
+    }
 }

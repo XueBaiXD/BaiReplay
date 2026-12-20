@@ -3,6 +3,9 @@ package com.xuebaixd.bairplay.playback;
 import com.xuebaixd.bairplay.BaiReplayPlugin;
 import com.xuebaixd.bairplay.playback.data.ReplayData;
 import com.xuebaixd.bairplay.storage.ReplayRepository;
+import com.xuebaixd.bairplay.storage.ReplayMetadata;
+import net.bai.baireplay.ReplayAccess;
+import net.bai.baireplay.ReplayIntegrity;
 import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitTask;
 
@@ -34,8 +37,9 @@ public final class PlaybackManager {
     private final PlaybackIsolation isolation;
     private final Map<UUID, ReplaySession> sessions = new ConcurrentHashMap<>();
 
-    /** roomId(小写) -> 缓存中的回放数据 */
+    /** 每次入场先检查数据库，避免已删除、过期或复用房间号的回放绕过校验。 */
     private final Map<String, CachedReplay> cache = new ConcurrentHashMap<>();
+    private final Map<UUID, Player> loading = new ConcurrentHashMap<>();
     private BukkitTask cacheTask;
 
     public PlaybackManager(BaiReplayPlugin plugin, ReplayRepository repository,
@@ -65,82 +69,46 @@ public final class PlaybackManager {
         if (viewer == null || !viewer.isOnline()) return;
         if (roomId == null || roomId.isEmpty()) return;
 
+        if (!ReplayAccess.requireView(viewer)) return;
         UUID viewerUuid = viewer.getUniqueId();
-
-        if (sessions.containsKey(viewerUuid)) {
-            viewer.sendMessage("§7你已经在回放中");
+        if (sessions.containsKey(viewerUuid) || loading.putIfAbsent(viewerUuid, viewer) != null) {
+            viewer.sendMessage("§7你已经在回放中或正在加载回放");
             return;
         }
 
-        String key = roomId.toLowerCase(Locale.ROOT);
-
-        // 1. 命中缓存：直接起会话
-        ReplayData cached = acquire(key);
-        if (cached != null) {
-            startSession(viewerUuid, cached, returnServer, startTick);
-            return;
-        }
-
-        viewer.sendMessage("§7正在加载回放 §f" + roomId + " §7...");
-
-        // 2. 未命中：异步读库 + 反序列化
+        String room = roomId.toLowerCase(Locale.ROOT);
+        viewer.sendMessage("§7正在加载回放 §f" + room + " §7...");
         plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
-            byte[] data;
             try {
-                data = repository.loadReplayByRoomId(roomId);
-            } catch (Exception e) {
-                plugin.getLogger().warning("加载回放失败: " + e.getMessage());
-                sendMessage(viewerUuid, "§7加载回放失败");
-                return;
-            }
-
-            if (data == null) {
-                sendMessage(viewerUuid, "§7未找到回放: " + roomId);
-                return;
-            }
-
-            ReplayData replay;
-            try {
-                replay = ReplayDeserializer.deserialize(data);
-            } catch (Exception e) {
-                plugin.getLogger().warning("反序列化失败 (房间 " + roomId + "): " + e.getMessage());
-                sendMessage(viewerUuid, "§7无法加载回放: §f" + e.getMessage());
-                return;
-            }
-
-            ReplayData shared = store(key, replay);
-            startSession(viewerUuid, shared, returnServer, startTick);
-        });
-    }
-
-    /**
-     * 在主线程创建会话。失败或玩家已离线时必须归还缓存引用，否则缓存永远不会过期。
-     */
-    private void startSession(UUID viewerUuid, ReplayData replay,
-                              String returnServer, int startTick) {
-        plugin.getServer().getScheduler().runTask(plugin, () -> {
-            Player p = plugin.getServer().getPlayer(viewerUuid);
-            if (p == null || !p.isOnline()) {
-                release(replay.roomId());
-                return;
-            }
-
-            if (sessions.containsKey(viewerUuid)) {
-                release(replay.roomId());
-                p.sendMessage("§7你已经在回放中");
-                return;
-            }
-
-            try {
-                ReplaySession session = new ReplaySession(
-                        plugin, p, replay, fakePlayers, fakeEntities, isolation,
-                        returnServer, startTick);
-                sessions.put(viewerUuid, session);
-                p.sendMessage("§7回放已开始。右键下界之星打开回放菜单。");
-            } catch (Exception e) {
-                release(replay.roomId());
-                p.sendMessage("§7回放启动失败: " + e.getMessage());
-                plugin.getLogger().warning("回放启动失败: " + e.getMessage());
+                ReplayMetadata meta = repository.loadMetadataByRoomId(room);
+                if (meta == null) {
+                    loading.remove(viewerUuid, viewer);
+                    sendMessage(viewerUuid, "§7回放不存在或已过期: " + room);
+                    return;
+                }
+                CachedReplay entry = acquire(meta);
+                plugin.getServer().getScheduler().runTask(plugin, () -> {
+                    if (!loading.remove(viewerUuid, viewer) || !viewer.isOnline()
+                            || !ReplayAccess.requireView(viewer) || sessions.containsKey(viewerUuid)
+                            || meta.expiresAt() <= System.currentTimeMillis()) {
+                        entry.release();
+                        return;
+                    }
+                    try {
+                        ReplaySession session = new ReplaySession(plugin, viewer, entry.data,
+                                fakePlayers, fakeEntities, isolation, returnServer, startTick);
+                        sessions.put(viewerUuid, session);
+                        viewer.sendMessage("§7回放已开始。右键下界之星打开回放菜单。");
+                    } catch (Exception e) {
+                        entry.release();
+                        viewer.sendMessage("§c回放启动失败，请联系管理员检查地图配置");
+                        plugin.getLogger().warning("回放启动失败: " + e.getMessage());
+                    }
+                });
+            } catch (Exception ex) {
+                loading.remove(viewerUuid, viewer);
+                plugin.getLogger().warning("加载回放失败 (" + room + "): " + ex.getMessage());
+                if (plugin.isEnabled()) sendMessage(viewerUuid, "§c加载回放失败，请联系管理员");
             }
         });
     }
@@ -154,16 +122,17 @@ public final class PlaybackManager {
 
     public void stopSession(Player viewer) {
         if (viewer == null) return;
+        loading.remove(viewer.getUniqueId(), viewer);
         ReplaySession session = sessions.remove(viewer.getUniqueId());
         if (session == null) return;
 
-        String roomId = session.data().roomId();
+        CachedReplay entry = cache.get(session.data().gameId());
         try {
             session.cleanup();
         } catch (Exception e) {
             plugin.getLogger().warning("清理回放会话失败: " + e.getMessage());
         } finally {
-            release(roomId);
+            if (entry != null && entry.data == session.data()) entry.release();
         }
     }
 
@@ -185,53 +154,32 @@ public final class PlaybackManager {
     // 缓存
     // =====================================================
 
-    private ReplayData acquire(String key) {
-        CachedReplay entry = cache.get(key);
-        if (entry == null) return null;
-
-        entry.refs.incrementAndGet();
-        entry.lastAccess = System.currentTimeMillis();
-        return entry.data;
-    }
-
-    /** 存入缓存并占用一个引用；如果别人已经先存了，就用别人的。 */
-    private ReplayData store(String key, ReplayData data) {
-        CachedReplay entry = cache.get(key);
-        if (entry != null) {
+    private CachedReplay acquire(ReplayMetadata meta) {
+        // 同一场次只在首个请求时合并分块和解压。只在工作线程里执行。
+        return cache.compute(meta.gameId(), (id, entry) -> {
+            if (entry == null || !entry.matches(meta)) {
+                try {
+                    byte[] data = repository.loadReplayByGameId(id);
+                    ReplayIntegrity.verify(data, meta.sizeBytes(), meta.checksum());
+                    ReplayData replay = ReplayDeserializer.deserialize(data);
+                    if (!id.equals(replay.gameId()) || !meta.roomId().equalsIgnoreCase(replay.roomId())) {
+                        throw new java.io.IOException("回放标识与元数据不一致");
+                    }
+                    entry = new CachedReplay(replay, meta);
+                } catch (Exception ex) {
+                    throw new IllegalStateException("回放读取失败: " + ex.getMessage(), ex);
+                }
+            }
             entry.refs.incrementAndGet();
-            entry.lastAccess = System.currentTimeMillis();
-            return entry.data;
-        }
-
-        CachedReplay created = new CachedReplay(data);
-        created.refs.set(1);
-        CachedReplay previous = cache.putIfAbsent(key, created);
-        if (previous != null) {
-            previous.refs.incrementAndGet();
-            previous.lastAccess = System.currentTimeMillis();
-            return previous.data;
-        }
-        return data;
-    }
-
-    private void release(String roomId) {
-        if (roomId == null || roomId.isEmpty()) return;
-
-        CachedReplay entry = cache.get(roomId.toLowerCase(Locale.ROOT));
-        if (entry == null) return;
-
-        if (entry.refs.decrementAndGet() < 0) {
-            entry.refs.set(0);
-        }
-        entry.lastAccess = System.currentTimeMillis();
+            return entry;
+        });
     }
 
     private void evictCache() {
         try {
             long now = System.currentTimeMillis();
-            cache.entrySet().removeIf(e ->
-                    e.getValue().refs.get() <= 0
-                            && now - e.getValue().lastAccess > CACHE_TTL_MS);
+            cache.keySet().forEach(key -> cache.computeIfPresent(key, (id, entry) ->
+                    entry.refs.get() == 0 && now - entry.lastAccess > CACHE_TTL_MS ? null : entry));
 
             int overflow = cache.size() - MAX_CACHED;
             if (overflow <= 0) return;
@@ -241,9 +189,10 @@ public final class PlaybackManager {
                     .sorted(Comparator.comparingLong(e -> e.getValue().lastAccess))
                     .limit(overflow)
                     .map(Map.Entry::getKey)
-                    .toList();
+                    .collect(java.util.stream.Collectors.toList());
 
-            idleKeys.forEach(cache::remove);
+            idleKeys.forEach(key -> cache.computeIfPresent(key, (id, entry) ->
+                    entry.refs.get() == 0 ? null : entry));
         } catch (Exception e) {
             plugin.getLogger().warning("回放缓存清理异常: " + e.getMessage());
         }
@@ -263,6 +212,7 @@ public final class PlaybackManager {
             try { s.cleanup(); } catch (Exception ignored) {}
         }
         sessions.clear();
+        loading.clear();
         cache.clear();
     }
 
@@ -271,8 +221,23 @@ public final class PlaybackManager {
         private final AtomicInteger refs = new AtomicInteger(0);
         private volatile long lastAccess = System.currentTimeMillis();
 
-        private CachedReplay(ReplayData data) {
+        private final String checksum;
+        private final long createdAt;
+
+        private CachedReplay(ReplayData data, ReplayMetadata meta) {
             this.data = data;
+            checksum = meta.checksum();
+            createdAt = meta.createdAt();
+        }
+
+        private boolean matches(ReplayMetadata meta) {
+            return createdAt == meta.createdAt() && data.roomId().equalsIgnoreCase(meta.roomId())
+                    && java.util.Objects.equals(checksum, meta.checksum());
+        }
+
+        private void release() {
+            lastAccess = System.currentTimeMillis();
+            refs.decrementAndGet();
         }
     }
 }

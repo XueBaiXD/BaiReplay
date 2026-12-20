@@ -1,17 +1,18 @@
 package com.xuebaixd.bairplay.recording.listener;
 
+import net.bai.baireplay.BukkitCompat;
 import com.xuebaixd.bairplay.recording.BlockChange;
 import com.xuebaixd.bairplay.recording.RecordingManager;
 import com.xuebaixd.bairplay.recording.ReplayRecorder;
 import org.bukkit.block.Block;
-import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockBurnEvent;
-import org.bukkit.event.block.BlockExplodeEvent;
+import org.bukkit.event.Event;
+import org.bukkit.plugin.Plugin;
 import org.bukkit.event.block.BlockFadeEvent;
 import org.bukkit.event.block.BlockFromToEvent;
 import org.bukkit.event.block.BlockGrowEvent;
@@ -46,24 +47,39 @@ public final class BlockChangeListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onBreak(BlockBreakEvent e) {
-        recordByPlayer(e.getPlayer(), e.getBlock());
+        String gameId = manager.getGameId(e.getPlayer());
+        ReplayRecorder recorder = gameId == null ? null : manager.getRecorder(gameId);
+        Block block = e.getBlock();
+        if (recorder != null) recorder.pushBlockChange(recorder.currentTick(),
+                new BlockChange(block.getX(), block.getY(), block.getZ(), "minecraft:air"));
     }
 
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    public void onBlockExplode(BlockExplodeEvent e) {
-        recordByWorld(e.getBlock().getWorld().getName(), e.blockList());
+    /** 早期 1.8 没有 BlockExplodeEvent，不能把它写入监听器方法签名。 */
+    public void registerBlockExplosions(Plugin plugin) {
+        try {
+            Class<? extends Event> type = Class.forName("org.bukkit.event.block.BlockExplodeEvent").asSubclass(Event.class);
+            java.lang.reflect.Method blocks = type.getMethod("blockList");
+            plugin.getServer().getPluginManager().registerEvent(type, this, EventPriority.MONITOR, (listener, event) -> {
+                if (!type.isInstance(event)) return;
+                try {
+                    for (Object block : (List<?>) blocks.invoke(event)) recordDestroyed((Block) block);
+                } catch (ReflectiveOperationException error) {
+                    throw new org.bukkit.event.EventException(error);
+                }
+            }, plugin, true);
+        } catch (ClassNotFoundException | NoSuchMethodException ignored) {}
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onEntityExplode(EntityExplodeEvent e) {
-        recordByWorld(e.getLocation().getWorld().getName(), e.blockList());
+        for (Block block : e.blockList()) recordDestroyed(block);
     }
 
     // ===== 环境类方块变化 =====
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onBurn(BlockBurnEvent e) {
-        recordBlock(e.getBlock());
+        recordDestroyed(e.getBlock());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -120,11 +136,9 @@ public final class BlockChangeListener implements Listener {
     /**
      * 环境触发的方块变化：推送给所有正在使用该世界的录制。
      */
-    private void recordByWorld(String worldName, List<Block> blocks) {
-        if (blocks.isEmpty()) return;
-        for (Block b : blocks) {
-            manager.broadcastBlockChangeToWorld(worldName, toChange(b));
-        }
+    private void recordDestroyed(Block block) {
+        manager.broadcastBlockChangeToWorld(block.getWorld().getName(),
+                new BlockChange(block.getX(), block.getY(), block.getZ(), "minecraft:air"));
     }
 
     private void recordBlock(Block block) {
@@ -140,10 +154,9 @@ public final class BlockChangeListener implements Listener {
     }
 
     private BlockChange toChange(Block block) {
-        BlockData data = block.getBlockData();
         return new BlockChange(
                 block.getX(), block.getY(), block.getZ(),
-                data.getAsString()
+                BukkitCompat.blockState(block)
         );
     }
 }

@@ -1,5 +1,6 @@
 package com.xuebaixd.bairplay.ui;
 
+import net.bai.baireplay.BukkitCompat;
 import com.xuebaixd.bairplay.BaiReplayPlugin;
 import com.xuebaixd.bairplay.storage.Highlight;
 import org.bukkit.Bukkit;
@@ -48,7 +49,7 @@ public final class HighlightMenu {
             List<Highlight> slice = new ArrayList<>(all.subList(from, to));
 
             plugin.getServer().getScheduler().runTask(plugin, () -> {
-                if (!viewer.isOnline()) return;
+                if (!viewer.isOnline() || !net.bai.baireplay.ReplayAccess.requireView(viewer)) return;
                 try {
                     buildAndOpen(viewer, p, totalPages, slice);
                 } catch (Exception e) {
@@ -86,12 +87,12 @@ public final class HighlightMenu {
             // 显示名格式固定为 "<房间号> | <mm:ss>"
             String name = "§f" + h.roomId() + " §8| §7" + formatTick(h.tick());
             org.bukkit.inventory.ItemStack item =
-                    GuiItems.make(Material.AMETHYST_SHARD, name, lore);
+                    GuiItems.make(BukkitCompat.AMETHYST_SHARD, name, lore);
 
             // 精确 tick 藏在 localizedName 里（服务端专用，不会发给客户端）
             org.bukkit.inventory.meta.ItemMeta itemMeta = item.getItemMeta();
             if (itemMeta != null) {
-                itemMeta.setLocalizedName("bairplay:tick:" + h.tick());
+                BukkitCompat.localized(itemMeta, "bairplay:tick:" + h.tick());
                 item.setItemMeta(itemMeta);
             }
 
@@ -100,21 +101,21 @@ public final class HighlightMenu {
 
         if (slice.isEmpty()) {
             inv.setItem(22, GuiItems.make(Material.BARRIER, "§7暂无高光",
-                    List.of("§7还没有通过审核的高光", "§7可以在回放菜单里提交")));
+                    java.util.Arrays.asList("§7还没有通过审核的高光", "§7可以在回放菜单里提交")));
         }
 
         for (int i = PAGE_SIZE; i < 54; i++) inv.setItem(i, GuiItems.filler());
 
         if (page > 1) {
-            inv.setItem(45, GuiItems.make(Material.ARROW, "§f上一页", List.of()));
+            inv.setItem(45, GuiItems.make(Material.ARROW, "§f上一页", java.util.Collections.emptyList()));
         }
         if (page < totalPages) {
-            inv.setItem(53, GuiItems.make(Material.ARROW, "§f下一页", List.of()));
+            inv.setItem(53, GuiItems.make(Material.ARROW, "§f下一页", java.util.Collections.emptyList()));
         }
 
-        inv.setItem(48, GuiItems.make(Material.BARRIER, "§c关闭", List.of()));
+        inv.setItem(48, GuiItems.make(Material.BARRIER, "§c关闭", java.util.Collections.emptyList()));
         inv.setItem(49, GuiItems.make(Material.BOOK, "§f回放列表",
-                List.of("§7返回 §f/replay §7列表")));
+                java.util.Arrays.asList("§7返回 §f/replay §7列表")));
 
         viewer.openInventory(inv);
     }

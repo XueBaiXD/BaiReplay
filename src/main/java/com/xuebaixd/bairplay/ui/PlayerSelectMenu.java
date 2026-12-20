@@ -46,7 +46,7 @@ public final class PlayerSelectMenu {
         ordered.addAll(dead);
 
         inv.setItem(0, GuiItems.make(Material.COMPASS, "§f回到起点",
-                List.of("§7传送到回放起始位置")));
+                java.util.Arrays.asList("§7传送到回放起始位置")));
 
         int slot = 1;
         for (Map.Entry<UUID, String> e : ordered) {
@@ -66,7 +66,7 @@ public final class PlayerSelectMenu {
                     session.skinOf(e.getKey()), "§f" + name, lore));
         }
 
-        inv.setItem(49, GuiItems.make(Material.BARRIER, "§c关闭", List.of()));
+        inv.setItem(49, GuiItems.make(Material.BARRIER, "§c关闭", java.util.Collections.emptyList()));
 
         for (int i = 45; i < 54; i++) {
             if (inv.getItem(i) == null) inv.setItem(i, GuiItems.filler());

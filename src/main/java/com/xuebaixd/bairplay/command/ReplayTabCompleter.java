@@ -31,7 +31,7 @@ public final class ReplayTabCompleter implements TabCompleter {
                                       @NotNull String alias,
                                       @NotNull String[] args) {
         if (!sender.hasPermission("bairplay.use")) {
-            return List.of();
+            return java.util.Collections.emptyList();
         }
 
         if (args.length == 1) {
@@ -39,7 +39,7 @@ public final class ReplayTabCompleter implements TabCompleter {
             subs.add("help");
             subs.add("stop");
             subs.add("info");
-            subs.add("highlight");
+            if (sender.hasPermission("bairplay.highlight")) subs.add("highlight");
             if (sender.hasPermission("bairplay.admin")) {
                 subs.add("list");
                 subs.add("start");
@@ -62,14 +62,14 @@ public final class ReplayTabCompleter implements TabCompleter {
                 return filter(activeGameIds(), args[1]);
             }
             if ("highlights".equals(sub) && sender.hasPermission("bairplay.admin")) {
-                return filter(List.of("pending", "all", "approved", "rejected"), args[1]);
+                return filter(java.util.Arrays.asList("pending", "all", "approved", "rejected"), args[1]);
             }
-            return List.of();
+            return java.util.Collections.emptyList();
         }
 
         if (args.length == 3 && "hlreview".equals(sub)
                 && sender.hasPermission("bairplay.admin")) {
-            return filter(List.of("approve", "reject"), args[2]);
+            return filter(java.util.Arrays.asList("approve", "reject"), args[2]);
         }
 
         if (args.length == 3 && "start".equals(sub)
@@ -77,15 +77,15 @@ public final class ReplayTabCompleter implements TabCompleter {
             return filter(new ArrayList<>(plugin.config().replay().maps().keySet()), args[2]);
         }
 
-        return List.of();
+        return java.util.Collections.emptyList();
     }
 
     private List<String> activeGameIds() {
         try {
-            if (plugin.getApi() == null) return List.of();
+            if (plugin.getApi() == null) return java.util.Collections.emptyList();
             return new ArrayList<>(plugin.getApi().listActiveRecordings().keySet());
         } catch (Throwable t) {
-            return List.of();
+            return java.util.Collections.emptyList();
         }
     }
 

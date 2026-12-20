@@ -16,18 +16,41 @@ jobs:
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: |
+            8
+            21
+            25
+            17
       - name: Build and check
-        run: mvn -B -ntp verify
+        run: |
+          mvn -B -ntp verify
+          for runtime in "$JAVA_HOME_8_X64" "$JAVA_HOME_21_X64" "$JAVA_HOME_25_X64"; do
+            "$runtime/bin/java" -version
+            mvn -B -ntp surefire:test -Djvm="$runtime/bin/java"
+          done
+          version=$(sed -n 's/^    <version>\(.*\)<\/version>$/\1/p' pom.xml)
+          jar="target/BaiReplay-$version.jar"
+          unzip -tq "$jar"
+          unzip -p "$jar" plugin.yml | grep -Fx "version: $version"
+          unzip -p "$jar" plugin.yml | grep -Fx "main: net.bai.baireplay.BaiReplay"
+          jar tf "$jar" > "$RUNNER_TEMP/baireplay-entries"
+          grep -Fx 'net/bai/baireplay/BaiReplay.class' "$RUNNER_TEMP/baireplay-entries"
+          grep -Fx 'com/xuebaixd/bairplay/api/BaiReplayAPI.class' "$RUNNER_TEMP/baireplay-entries"
+          grep -Fx 'com/xuebaixd/bairplay/playback/ReplaySession.class' "$RUNNER_TEMP/baireplay-entries"
+          grep -Fx 'META-INF/BaiReplay/LICENSE' "$RUNNER_TEMP/baireplay-entries"
+          python3 - "$jar" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as jar:
+              classes = [name for name in jar.namelist() if name.endswith('.class')]
+              for name in classes:
+                  data = jar.read(name)
+                  if data[:4] != b'\xca\xfe\xba\xbe' or int.from_bytes(data[6:8], 'big') > 52:
+                      sys.exit('Incompatible with Java 8: ' + name)
+              print('Java 8 bytecode check passed for', len(classes), 'classes')
+          PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jars
           if-no-files-found: error
           retention-days: 7
-          path: |
-            **/target/*.jar
-            !**/target/original-*.jar
-            !**/target/*-sources.jar
-            !**/target/*-javadoc.jar
-            !**/target/*-tests.jar
-            !**/target/*-dev.jar
+          path: target/BaiReplay-*.jar

@@ -1,5 +1,6 @@
 package com.xuebaixd.bairplay.playback;
 
+import net.bai.baireplay.BukkitCompat;
 import com.xuebaixd.bairplay.BaiReplayPlugin;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
@@ -31,8 +32,8 @@ public final class PlaybackIsolation {
         for (Player other : Bukkit.getOnlinePlayers()) {
             if (other.equals(viewer)) continue;
             try {
-                viewer.hidePlayer(plugin, other);
-                other.hidePlayer(plugin, viewer);
+                BukkitCompat.visibility(plugin, viewer, other, false);
+                BukkitCompat.visibility(plugin, other, viewer, false);
             } catch (Exception ignored) {}
         }
 
@@ -55,8 +56,8 @@ public final class PlaybackIsolation {
             if (isolated.contains(other.getUniqueId())) continue;
 
             try {
-                viewer.showPlayer(plugin, other);
-                other.showPlayer(plugin, viewer);
+                BukkitCompat.visibility(plugin, viewer, other, true);
+                BukkitCompat.visibility(plugin, other, viewer, true);
             } catch (Exception ignored) {}
         }
     }
@@ -73,8 +74,8 @@ public final class PlaybackIsolation {
             if (viewer == null || !viewer.isOnline()) continue;
             if (viewer.equals(joined)) continue;
             try {
-                viewer.hidePlayer(plugin, joined);
-                joined.hidePlayer(plugin, viewer);
+                BukkitCompat.visibility(plugin, viewer, joined, false);
+                BukkitCompat.visibility(plugin, joined, viewer, false);
             } catch (Exception ignored) {}
         }
     }
@@ -90,7 +91,7 @@ public final class PlaybackIsolation {
             if (other.equals(player)) continue;
             if (isolated.contains(other.getUniqueId())) continue;
             try {
-                other.showPlayer(plugin, player);
+                BukkitCompat.visibility(plugin, other, player, true);
             } catch (Exception ignored) {}
         }
     }
@@ -111,8 +112,8 @@ public final class PlaybackIsolation {
             if (other.equals(viewer)) continue;
             if (isolated.contains(other.getUniqueId())) continue;
             try {
-                viewer.showPlayer(plugin, other);
-                other.showPlayer(plugin, viewer);
+                BukkitCompat.visibility(plugin, viewer, other, true);
+                BukkitCompat.visibility(plugin, other, viewer, true);
             } catch (Exception ignored) {}
         }
     }
@@ -124,8 +125,8 @@ public final class PlaybackIsolation {
         for (Player other : Bukkit.getOnlinePlayers()) {
             if (other.equals(viewer)) continue;
             try {
-                viewer.hidePlayer(plugin, other);
-                other.hidePlayer(plugin, viewer);
+                BukkitCompat.visibility(plugin, viewer, other, false);
+                BukkitCompat.visibility(plugin, other, viewer, false);
             } catch (Exception ignored) {}
         }
     }

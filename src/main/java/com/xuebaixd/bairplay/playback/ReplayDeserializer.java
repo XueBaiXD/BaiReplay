@@ -10,6 +10,8 @@ import java.io.DataInputStream;
 import java.io.IOException;
 import java.util.*;
 
+import static com.xuebaixd.bairplay.recording.RecordingConstants.*;
+
 /**
  * 回放数据反序列化。
  *
@@ -26,17 +28,6 @@ import java.util.*;
 public final class ReplayDeserializer {
 
     private static final int MIN_VERSION = 1;
-
-    private static final int MAX_PLAYERS = 512;
-    private static final int MAX_SKINS = 512;
-    private static final int MAX_STATES = 2_000_000;
-    private static final int MAX_BLOCKS = 5_000_000;
-    private static final int MAX_EVENTS = 100_000;
-    private static final int MAX_ACTIONS = 5_000_000;
-    private static final int MAX_CHATS = 200_000;
-    private static final int MAX_ENTITY_SPAWNS = 4096;
-    private static final int MAX_ENTITY_MOTIONS = 2_000_000;
-    private static final int MAX_ENTITY_DESPAWNS = 4096;
 
     /** 单条记录的最小字节数，用来反推"剩余字节够不够装下这么多条" */
     private static final int MIN_BYTES_PLAYER = 18;
@@ -62,7 +53,7 @@ public final class ReplayDeserializer {
                 | ((data[2] & 0xFF) << 8)
                 | (data[3] & 0xFF);
 
-        if (originalLength <= 0 || originalLength > 512 * 1024 * 1024) {
+        if (originalLength <= 0 || originalLength > MAX_UNCOMPRESSED_BYTES) {
             throw new IOException("回放原始长度异常: " + originalLength);
         }
 
@@ -294,13 +285,13 @@ public final class ReplayDeserializer {
             GameEventType[] all = GameEventType.values();
             return ordinal >= 0 && ordinal < all.length ? all[ordinal] : GameEventType.CUSTOM;
         }
-        return switch (ordinal) {
-            case 0 -> GameEventType.PLAYER_DEATH;
-            case 1 -> GameEventType.PLAYER_KILL;
-            case 2 -> GameEventType.ITEM_PICKUP;
-            case 3 -> GameEventType.EXPLOSION;
-            default -> GameEventType.CUSTOM;
-        };
+        switch (ordinal) {
+            case 0: return GameEventType.PLAYER_DEATH;
+            case 1: return GameEventType.PLAYER_KILL;
+            case 2: return GameEventType.ITEM_PICKUP;
+            case 3: return GameEventType.EXPLOSION;
+            default: return GameEventType.CUSTOM;
+        }
     }
 
     private static UUID readUuid(DataInputStream in) throws IOException {
